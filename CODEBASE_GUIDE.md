@@ -80,6 +80,32 @@ sorted_blocks = sort_blocks(...)      # 重新排序（確保閱讀順序正確�
 
 ---
 
+### `src/visualizer.py` — 排版偵錯視覺化工具
+
+**功能：** 將 `sort_blocks()` 的排序結果直接標註在 PDF 上，方便人工驗證閱讀順序是否正確。輸出一份新的 PDF，每個文字區塊會標上紅框與綠色序號。
+
+**視覺化內容：**
+- 藍色垂直線：頁面中線（雙欄判斷基準）
+- 紅色方框：每個被偵測到的文字區塊邊界
+- 綠色序號 `#1`, `#2`...：`sort_blocks()` 排序後的閱讀順序
+
+**使用方式（從專案根目錄執行）：**
+
+```bash
+python src/visualizer.py
+```
+
+輸出檔案位於 `data/output/debug_visualization.pdf`。
+
+**路徑設計：** 使用 `__file__` 推算專案根目錄，確保無論從哪個目錄執行都能找到正確的 `data/` 路徑：
+
+```python
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# src/visualizer.py → src/ → 專案根目錄
+```
+
+---
+
 ### `src/utils.py` — 雙欄排序工具
 
 **功能：** 解決台灣考卷雙欄排版問題。直接讀取 PDF 文字流，左欄第一行會和右欄第一行交錯，閱讀順序會錯亂。此函式將區塊重新分類排序。
@@ -162,9 +188,6 @@ sorted_blocks = sort_blocks(...)      # 重新排序（確保閱讀順序正確�
 
 ---
 
-### ✅ 已修正（續）
-
-| 問題 | 修正方式 |
-|------|---------|
 | `full_width` 區塊全部排在最前，導致頁面中段的跨欄標題閱讀順序錯亂 | 以 `full_width` 的 Y 座標作為分節點，區段內依序輸出左欄 → 右欄 |
 | `is_left_column()` 函式從未被呼叫，為死碼 | 已刪除 |
+| `visualizer.py` 初始位於根目錄，`from utils import sort_blocks` 找不到 `src/utils.py`；移入 `src/` 後路徑基準改變，`data/` 路徑失效 | 移入 `src/`；改用 `BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))` 固定指向專案根目錄 |

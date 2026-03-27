@@ -141,15 +141,49 @@ sorted_blocks = sort_blocks(...)      # 重新排序（確保閱讀順序正確�
 
 ---
 
-## 五、已知的程式碼問題（需修正才能執行）
+## 五、已知的程式碼問題
 
-**問題：** `extractor.py` 第 3 行使用相對引入：
-```python
-from .utils import sort_blocks   # ← 這個 . 代表「同套件內」
+### ✅ 已修正
+
+| 問題 | 修正方式 |
+|------|---------|
+| `extractor.py` 使用相對引入 `from .utils import sort_blocks`，與 `main.py` 的絕對引入衝突，導致執行時 `ImportError` | 改為 `from utils import sort_blocks`（絕對引入） |
+
+---
+
+### 🟡 待處理
+
+**問題 1：`full_width` 排序邏輯缺陷（`utils.py`）**
+
+目前 `sort_blocks()` 的回傳順序是：
+
+```
+full_width（全部）+ left_col（全部）+ right_col（全部）
 ```
 
-直接用 `python src/main.py` 執行會報錯，因為 `src/` 目前沒有 `__init__.py`，Python 不認為它是一個套件。
+當頁面中段出現跨欄標題（如「第二部分：非選擇題」），該標題會被強制排到頁面所有欄位內容之前，導致閱讀順序錯亂。
 
-**修正方法（兩擇一）：**
-1. 在 `src/` 資料夾新增空白的 `__init__.py` 檔，並從專案根目錄執行 `python -m src.main`
-2. 將 `extractor.py` 的引入改為 `from utils import sort_blocks`（絕對引入）
+**錯誤範例：**
+```
+頁面實際結構：                 程式輸出順序（錯誤）：
+y= 50  [大標題A - 全欄]        大標題A          ← 正確
+y=100  [第1題] [第11題]        分節標題B        ← ❌ 應在第2題之後
+y=150  [第2題] [第12題]        第1題
+y=300  [分節標題B - 全欄]      第2題
+y=350  [第3題] [第13題]        第3題 ...
+```
+
+> **待決策：** 需確認目標考卷是否存在「頁面中段跨欄標題」的情況，再決定修正方向。
+
+---
+
+**問題 2：`is_left_column()` 為未使用的死碼（`utils.py`）**
+
+```python
+# utils.py 第 3-5 行
+def is_left_column(x1, mid_line, tolerance=10):
+    """判斷區塊是否屬於左欄"""
+    return x1 <= mid_line + tolerance
+```
+
+此函式在整個專案中沒有任何地方呼叫，屬於死碼。可直接刪除，不影響任何功能。

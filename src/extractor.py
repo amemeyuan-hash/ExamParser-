@@ -1,6 +1,6 @@
 # src/extractor.py
 import fitz
-from .utils import sort_blocks
+from utils import sort_blocks
 
 class ExamExtractor:
     def __init__(self, pdf_path):

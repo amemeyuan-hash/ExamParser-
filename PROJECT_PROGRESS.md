@@ -1,0 +1,186 @@
+# 專案進度記錄：台灣考卷 PDF 解析工具
+
+---
+
+## 專案目標
+
+將台灣考卷（掃描 PDF）自動化解析，擷取文字、數學公式、幾何圖形，最終輸出為結構化 JSON 與 Word 文件。
+
+---
+
+## 第一階段：CLI 原型 ── 結案摘要（2026-03-27）
+
+### 完成項目
+
+| 項目 | 說明 |
+|------|------|
+| `src/main.py` | CLI 入口，接受 `--input` 參數，輸出 JSON 至 `data/output/` |
+| `src/extractor.py` | 以 PyMuPDF 讀取 PDF，逐頁提取文字區塊與座標 |
+| `src/utils.py` | 雙欄排序邏輯：以跨欄標題為分節點，左欄 → 右欄 |
+| `src/visualizer.py` | 除錯工具：將區塊邊界與閱讀序號標註於 PDF 上輸出 |
+
+### 修正的程式碼問題
+
+| 問題 | 修正方式 |
+|------|---------|
+| `extractor.py` 相對引入與 `main.py` 絕對引入衝突，導致 `ImportError` | 改為 `from utils import sort_blocks` |
+| `full_width` 跨欄區塊全部排最前，頁面中段標題位置錯亂 | 以 Y 座標切分區段，每段依序輸出：標題 → 左欄 → 右欄 |
+| `is_left_column()` 死碼 | 刪除 |
+| `visualizer.py` 路徑基準錯誤（移入 `src/` 後 `data/` 找不到） | 改用 `__file__` 推算專案根目錄 |
+
+---
+
+## 關鍵發現：目標 PDF 為掃描影像
+
+### 問題描述
+
+執行視覺化工具後，輸出 PDF 僅出現藍色中線，紅框與序號完全缺失。
+
+**根本原因：** 目標考卷為掃描 PDF。整頁內容是嵌入的點陣圖，`get_text("blocks")` 回傳的全是 `block_type=1`（圖片區塊）。程式中 `if b[6] == 0` 的文字過濾條件永遠不成立，導致 `extractor.py` 的核心提取功能完全無效。
+
+### 影響範圍
+
+| 模組 | 狀態 |
+|------|------|
+| `extractor.py` | ❌ 核心無效：掃描 PDF 沒有文字層，`extract_raw_data()` 回傳空結果 |
+| `utils.py` `sort_blocks()` | ✅ 邏輯有效：只要給它帶座標的文字區塊，排序邏輯仍然正確，可複用 |
+| `visualizer.py` | 部分有效：中線繪製正常，區塊標註無效 |
+
+---
+
+## 專案方向調整
+
+### 決策（2026-03-27）
+
+> **目標考卷大部分為掃描 PDF，專案核心管線改為以 OCR 為基礎的掃描文件處理流程。**
+
+### 新管線架構（規劃中）
+
+```
+掃描 PDF
+    │
+    ▼
+① 頁面轉高解析度影像
+   PyMuPDF: page.get_pixmap(matrix=fitz.Matrix(3,3))
+    │
+    ▼
+② OCR 文字辨識（含座標）
+   候選工具：PaddleOCR / Tesseract / pymupdf4llm / Marker
+    │
+    ▼
+③ 版面分析與排序           ← sort_blocks() 可直接複用
+   雙欄偵測、跨欄標題分節
+    │
+    ├─────────────────────────┐
+    ▼                         ▼
+④ 文字區域輸出            ⑤ 數學公式區域 → Pix2Text → LaTeX
+   結構化 JSON
+    │
+    ▼
+⑥ 圖形區域擷取（高倍率截圖）
+    │
+    ▼
+⑦ 最終輸出：JSON / Word
+```
+
+### 各工具評估（待確認）
+
+| 工具 | 用途 | 優點 | 待確認 |
+|------|------|------|--------|
+| `pymupdf4llm` | 全頁 OCR + 版面分析 | 與現有 PyMuPDF 整合 | 掃描 PDF 支援度 |
+| `PaddleOCR` | 中文 OCR | 中文辨識率高，可回傳座標 | 安裝複雜度 |
+| `Marker` | 全頁 AI 解析 | 自動處理公式與版面 | 執行速度 |
+| `Pix2Text` | 數學公式 OCR | 輸出 LaTeX | 需搭配版面偵測 |
+
+---
+
+## OCR 工具實驗環境建立（2026-03-28）
+
+### 決策
+
+四種工具因依賴套件衝突風險高，採用**各自獨立虛擬環境 ＋ `experiments/` 資料夾**的方式並行試驗，不分 git 分支。所有實驗在 `ocr-experiment` 分支上進行。
+
+### 資料夾結構
+
+```
+experiments/
+├── ocr_pymupdf4llm.py   ← 對應 venv_pymupdf4llm
+├── ocr_paddleocr.py     ← 對應 venv_paddleocr
+├── ocr_marker.py        ← 對應 venv_marker
+└── ocr_pix2text.py      ← 對應 venv_pix2text
+
+data/output/
+├── ocr_pymupdf4llm/result.json
+├── ocr_paddleocr/result.json
+├── ocr_marker/result.json（＋result.md）
+└── ocr_pix2text/result.json
+
+requirements_pymupdf4llm.txt
+requirements_paddleocr.txt
+requirements_marker.txt
+requirements_pix2text.txt
+```
+
+### 虛擬環境建立指令（每個工具獨立執行）
+
+```bash
+# pymupdf4llm
+python -m venv venv_pymupdf4llm
+venv_pymupdf4llm\Scripts\activate
+pip install -r requirements_pymupdf4llm.txt
+python experiments/ocr_pymupdf4llm.py
+
+# PaddleOCR
+python -m venv venv_paddleocr
+venv_paddleocr\Scripts\activate
+pip install -r requirements_paddleocr.txt
+python experiments/ocr_paddleocr.py
+
+# Marker
+python -m venv venv_marker
+venv_marker\Scripts\activate
+pip install -r requirements_marker.txt
+python experiments/ocr_marker.py
+
+# Pix2Text
+python -m venv venv_pix2text
+venv_pix2text\Scripts\activate
+pip install -r requirements_pix2text.txt
+python experiments/ocr_pix2text.py
+```
+
+### 各腳本統一輸出格式
+
+```json
+{
+  "tool": "工具名稱",
+  "pages": [
+    {
+      "page": 1,
+      "blocks": [
+        { "text": "第一題...", "bbox": [x0, y0, x1, y1] }
+      ]
+    }
+  ]
+}
+```
+
+`sort_blocks()` 在 `ocr_paddleocr.py` 與 `ocr_pix2text.py` 中直接複用，其餘工具視輸出格式決定是否銜接。
+
+### 實驗結果記錄（待填入）
+
+| 工具 | 中文辨識率 | 公式辨識 | 座標可用 | 執行速度 | 備註 |
+|------|-----------|---------|---------|---------|------|
+| pymupdf4llm | - | - | - | - | |
+| PaddleOCR | - | - | - | - | |
+| Marker | - | - | - | - | |
+| Pix2Text | - | - | - | - | |
+
+---
+
+## 下一步（第一階段 v2）
+
+- [ ] 依序建立各工具虛擬環境並執行實驗腳本
+- [ ] 填入上方實驗結果記錄表
+- [ ] 選定最適合工具，移植邏輯至 `src/extractor.py`
+- [ ] 更新 `visualizer.py` 以標註 OCR 結果，重新驗證排序正確性

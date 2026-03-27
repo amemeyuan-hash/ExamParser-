@@ -1,6 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
-> 本文件說明目前第一階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
+> 本文件說明目前各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
+> 目前所在分支：`ocr-experiment`
 
 ---
 
@@ -30,6 +31,31 @@
 ---
 
 ## 二、檔案說明
+
+### 專案分支說明
+
+| 分支 | 用途 |
+|------|------|
+| `master` | 穩定版本，存放已驗證的第一階段 CLI 原型 |
+| `ocr-experiment` | OCR 工具試驗，`experiments/` 內四個工具並行開發，不影響 `src/` |
+
+---
+
+### `experiments/ocr_*.py` — OCR 工具實驗腳本（`ocr-experiment` 分支）
+
+四個腳本各自對應一種 OCR 工具，共用統一的輸出格式，結果存至 `data/output/ocr_{工具名}/result.json`。
+
+| 腳本 | 工具 | 虛擬環境 | 依賴清單 |
+|------|------|---------|---------|
+| `ocr_pymupdf4llm.py` | pymupdf4llm | `venv_pymupdf4llm` | `requirements_pymupdf4llm.txt` |
+| `ocr_paddleocr.py` | PaddleOCR | `venv_paddleocr` | `requirements_paddleocr.txt` |
+| `ocr_marker.py` | Marker | `venv_marker` | `requirements_marker.txt` |
+| `ocr_pix2text.py` | Pix2Text | `venv_pix2text` | `requirements_pix2text.txt` |
+
+各腳本透過 `sys.path` 引用 `src/utils.py`，`sort_blocks()` 可直接複用。
+實驗進度與結果記錄見 [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md)。
+
+---
 
 ### `src/main.py` — 程式進入點
 
@@ -167,14 +193,23 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ---
 
-## 四、目前的限制（第一階段尚未處理）
+## 四、目前的限制
 
-| 問題             | 原因                                 | 預計在哪個階段解決   |
-| ---------------- | ------------------------------------ | -------------------- |
-| 數學公式變成亂碼 | PyMuPDF 無法重組符號為 LaTeX         | 第二階段（Pix2Text） |
-| 圖片尚未提取     | 目前只處理 `block_type == 0`（文字） | 第二階段             |
-| 文字與圖片未關聯 | bbox 已儲存，但關聯邏輯未寫          | 第二階段             |
-| 無法輸出 Word    | 只輸出 JSON                          | 第三階段             |
+### 根本限制（方向調整）
+
+> **目標考卷為掃描 PDF。** `get_text("blocks")` 對掃描 PDF 只回傳圖片區塊（`block_type=1`），無法取得任何文字內容。`extractor.py` 的核心功能目前完全無效。
+>
+> **專案已決定改為 OCR 管線**，詳見 [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md)。
+
+### 功能限制（待後續階段處理）
+
+| 問題             | 原因                                       | 預計解決方式           |
+| ---------------- | ------------------------------------------ | ---------------------- |
+| 無法讀取掃描文字 | 掃描 PDF 無文字層，需 OCR                  | 第一階段 v2（OCR 管線）|
+| 數學公式變成亂碼 | 一般 OCR 無法辨識數學符號                  | 第二階段（Pix2Text）   |
+| 圖片尚未提取     | 目前只處理文字區塊                         | 第二階段               |
+| 文字與圖片未關聯 | bbox 已儲存，但關聯邏輯未寫                | 第二階段               |
+| 無法輸出 Word    | 只輸出 JSON                                | 第三階段               |
 
 ---
 
@@ -182,12 +217,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ### ✅ 已修正
 
-| 問題                                                                                                                | 修正方式                                         |
-| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| 問題 | 修正方式 |
+|------|---------|
 | `extractor.py` 使用相對引入 `from .utils import sort_blocks`，與 `main.py` 的絕對引入衝突，導致執行時 `ImportError` | 改為 `from utils import sort_blocks`（絕對引入） |
-
----
-
 | `full_width` 區塊全部排在最前，導致頁面中段的跨欄標題閱讀順序錯亂 | 以 `full_width` 的 Y 座標作為分節點，區段內依序輸出左欄 → 右欄 |
 | `is_left_column()` 函式從未被呼叫，為死碼 | 已刪除 |
 | `visualizer.py` 初始位於根目錄，`from utils import sort_blocks` 找不到 `src/utils.py`；移入 `src/` 後路徑基準改變，`data/` 路徑失效 | 移入 `src/`；改用 `BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))` 固定指向專案根目錄 |

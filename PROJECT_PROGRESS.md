@@ -157,7 +157,7 @@ python experiments/ocr_pix2text.py
 |------|--------|------|------|
 | pymupdf4llm | 3.14.0 | 1.27.2.2 | rapidocr_onnxruntime 作為 OCR 後端 |
 | PaddleOCR | **3.11.9** | 3.4.0 | paddlepaddle 3.3.1，繁體中文模型 `chinese_cht` |
-| Marker | 3.14.0 | 待安裝 | |
+| Marker | **3.11.9** | 1.10.2 | surya-ocr 0.17.1，Python 3.14 不相容 |
 | Pix2Text | 3.14.0 | 待安裝 | |
 
 ### Python 版本相容性問題記錄（2026-03-28）
@@ -186,18 +186,20 @@ python experiments/ocr_pix2text.py
 
 `sort_blocks()` 在 `ocr_paddleocr.py` 與 `ocr_pix2text.py` 中直接複用，其餘工具視輸出格式決定是否銜接。
 
-### 實驗結果記錄
+### 實驗結果總覽
 
 | 工具 | 中文辨識率 | 公式辨識 | 座標可用 | 執行速度 | 備註 |
 |------|-----------|---------|---------|---------|------|
 | pymupdf4llm | 🟡 部分可用 | ❌ 完全丟失 | ❌ 純字串輸出 | 🟢 快 | 繁簡混淆，無座標 |
 | PaddleOCR | ✅ 繁體正確 | 🟡 待確認 | ✅ bbox + confidence | 🟡 中 | 見下方詳細記錄 |
-| Marker | - | - | - | - | |
+| Marker | ✅ 繁體正確 | ✅ LaTeX 輸出 | ✅ bbox（float） | 🔴 慢（~8 分鐘 CPU） | 見下方詳細記錄 |
 | Pix2Text | - | - | - | - | |
 
 ---
 
-### pymupdf4llm 詳細實驗記錄（2026-03-28）
+---
+
+### 實驗一：pymupdf4llm（2026-03-28）
 
 **環境：** `venv_pymupdf4llm`、pymupdf 1.27.2.2、pymupdf4llm 1.27.2.2、rapidocr_onnxruntime 1.2.3
 
@@ -236,7 +238,7 @@ python experiments/ocr_pymupdf4llm.py
 
 ---
 
-### PaddleOCR 詳細實驗記錄（2026-03-29）
+### 實驗二：PaddleOCR（2026-03-29）
 
 **環境：** `venv_paddleocr`、Python 3.11.9、PaddleOCR 3.4.0、paddlepaddle 3.2.2
 
@@ -253,12 +255,111 @@ python experiments/ocr_pymupdf4llm.py
 | 面向 | 結果 |
 |------|------|
 | 繁體中文一般文字 | ✅ 正確，高 confidence（0.99+） |
-| 數學公式 | 🟡 基本可讀（待後續深入確認是否足夠） |
+| 數學公式 | 🟡 純文字輸出，分數結構完全丟失（`\frac{7}{2}x` → 亂碼） |
 | 雙欄排版 | ✅ `sort_blocks()` 正確介入，左欄 → 右欄順序正確 |
 | 座標輸出 | ✅ 每個區塊含 `bbox` + `confidence`，可銜接版面分析 |
 | 第二頁 | ✅ 辨識效果合理 |
 
-**結論：** PaddleOCR 3.4.0 對繁體中文掃描考卷的辨識品質**符合本專案需求**，是目前實驗中表現最佳的工具。
+**結論：** PaddleOCR 3.4.0 對繁體中文掃描考卷的辨識品質**符合本專案需求**。但數學公式是明顯弱點，後續與 Marker 結果比較後再決定是否補充公式辨識工具。
+
+---
+
+### 實驗三：Marker（2026-03-29）
+
+**環境：** `venv_marker`、Python 3.11.9、marker-pdf 1.10.2、surya-ocr 0.17.1、torch 2.11.0
+
+> ⚠️ **Python 版本注意：** surya-ocr 與 Python 3.14 不相容，須改用 Python 3.11（同 PaddleOCR）。`requirements_marker.txt` 已標注。
+
+**API 版本差異：** Marker 1.x 使用新 API，舊版寫法（`convert_single_pdf` + `load_all_models`）已失效。
+
+```python
+# 正確寫法（1.x）
+from marker.converters.pdf import PdfConverter
+from marker.models import create_model_dict
+model_dict = create_model_dict()
+converter = PdfConverter(artifact_dict=model_dict, renderer="marker.renderers.json.JSONRenderer")
+rendered = converter(input_pdf)
+```
+
+**JSON 結構特性：**
+- `rendered.children` → 頁面列表
+- `page.children` → block 列表（`block_type`, `bbox`, `html`, `children`）
+- `ListGroup` block 的 `html` 只含 `content-ref`，實際文字藏在 `block.children[].html` 中
+- 目前 `ocr_marker.py` 的 JSON 只提取 top-level block，**ListGroup 內容不會出現在 result.json**
+
+**已修正問題：**
+
+| 問題 | 原因 | 解法 |
+|------|------|------|
+| `result.md` 輸出 Python 物件 repr（76965 tokens） | `str(rendered)` 輸出 `JSONBlockOutput` 的 repr 而非 Markdown | 改為 `text, _, _ = text_from_rendered(rendered)` |
+
+**辨識品質觀察（以 sample.pdf 為基準）：**
+
+| 面向 | 結果 |
+|------|------|
+| 繁體中文一般文字 | ✅ 正確（「一、選擇題」、「二元一次方程式」、「甲、乙、丙」） |
+| 數學公式 | ✅ LaTeX 格式（`\frac{7}{2}x = \frac{2}{3}y`、`x = -\frac{5}{6}`） |
+| 表格 | ✅ HTML 格式，結構完整 |
+| 版面分析 | ✅ Marker 內建 layout analysis，自動分類 PageHeader / ListGroup / SectionHeader / Equation |
+| 座標輸出 | ✅ 每個 block 含 float bbox |
+| 負號偶爾遺失 | 🟡 「12x − 4y + 7」→「12x  4y + 7」（符號丟失，變空白） |
+| 執行速度 | 🔴 ~8 分鐘（CPU，純推理），GPU 環境下會顯著改善 |
+
+**與 PaddleOCR 比較：**
+
+| 項目 | PaddleOCR | Marker |
+|------|-----------|--------|
+| 繁體中文 | ✅ | ✅ |
+| 數學公式 | ❌ 純文字 | ✅ LaTeX |
+| 表格結構 | ❌ 無 | ✅ HTML |
+| bbox | ✅ | ✅ |
+| 雙欄排序 | sort_blocks() 自訂 | Marker 內建 layout analysis |
+| 執行速度 | 🟡 中（~10 秒） | 🔴 慢（~8 分鐘 CPU） |
+
+**結論：** Marker 的數學公式（LaTeX）與表格（HTML）辨識能力**明顯優於 PaddleOCR**，是本專案數學考卷解析的強力候選工具。主要缺點為 CPU 推理速度慢，若最終選用需評估 GPU 環境或批次處理策略。
+
+**關於 result.md 的驗證方式：** 本次修正 `str(rendered)` → `text_from_rendered` 後，沒有重新執行腳本（再次執行需 ~8 分鐘）。辨識品質的評估是透過對原始 `result.md`（Python repr 格式）直接執行 `grep html=` 取出所有 HTML 片段來確認，結果已足夠全面。**result.json 本身資料正確，不受此 bug 影響。**
+
+> **學習：當主要資料輸出（result.json）已正確，次要格式輸出（result.md）有 bug 時，可優先評估現有資料再決定是否重跑，不必每次有 bug 就重跑整個流程。**
+
+#### 技術學習筆記
+
+**1. `str()` 不等於「人類可讀輸出」**
+
+Python 的 `str()` 會呼叫物件的 `__repr__`（若未定義 `__str__`）。Marker 的 `JSONBlockOutput` 沒有定義 `__str__`，所以 `str(rendered)` 輸出的是完整的物件結構 repr，長達數萬字元。正確做法是呼叫函式庫提供的輸出方法：
+
+```python
+# 錯誤：str() 輸出 Python 物件 repr
+f.write(str(rendered))
+
+# 正確：使用 Marker 提供的 API
+text, _, _ = text_from_rendered(rendered)
+f.write(text)
+```
+
+**慣用原則：** 使用第三方函式庫時，輸出應優先查文件找到對應的 `to_xxx()` / `render()` / `export()` 方法，而非直接用 `str()` 或 `print()`。
+
+---
+
+**2. Marker JSON 的 `content-ref` 結構**
+
+Marker 的 JSONRenderer 使用 HTML `<content-ref>` 連結父子區塊。`ListGroup` 的 top-level html 只有引用，實際文字在 `children` 裡：
+
+```
+ListGroup.html = "<ul><content-ref src='/page/0/ListItem/3'>...</ul>"
+                               ↓ 文字不在這裡
+ListGroup.children[0].html = "<li>一、選擇題:每題4分,共40分</li>"
+```
+
+目前的 `ocr_marker.py` 只提取 `page.children`（top-level blocks），因此 **ListGroup 內的題目文字不會出現在 result.json**。這不影響辨識品質評估，但若要把 Marker 接入完整管線，需要遞迴遍歷 `block.children`。
+
+---
+
+**3. Marker 的 layout analysis 與 sort_blocks() 的關係**
+
+Marker 內建的 layout analysis 會自動將頁面區塊分類為 `PageHeader`、`ListGroup`、`SectionHeader`、`Equation`、`Figure`、`Table` 等語意類型，並透過 bbox 座標定位。這個功能部分取代了 `sort_blocks()` 的欄位分類邏輯。
+
+但目前尚未驗證 Marker 的雙欄排序是否符合台灣考卷的左欄 → 右欄閱讀順序（特別是有跨欄標題的情況）。若選用 Marker 作為主力工具，這個驗證是必要的後續步驟。
 
 ---
 
@@ -303,9 +404,8 @@ python experiments/ocr_pymupdf4llm.py
 - [x] pymupdf4llm 實驗完成，結論：不適合作為主力工具
 - [x] PaddleOCR 環境建立完成（Python 3.11.9、PaddleOCR 3.4.0）
 - [x] PaddleOCR 實驗完成，結果良好
-- [ ] **⬅ 目前斷點：執行 Marker 實驗**
-- [ ] 執行 Marker 實驗
-- [ ] 執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）
+- [x] Marker 實驗完成，繁體中文與 LaTeX 公式辨識優異
+- [ ] **⬅ 目前斷點：執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）**
 - [ ] 填入實驗結果記錄表，選定主力工具
 - [ ] 將主力工具移植至 `src/extractor.py`
 - [ ] 更新 `visualizer.py` 以標註 OCR 結果，重新驗證排序正確性

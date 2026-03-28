@@ -167,20 +167,98 @@ python experiments/ocr_pix2text.py
 
 `sort_blocks()` 在 `ocr_paddleocr.py` 與 `ocr_pix2text.py` 中直接複用，其餘工具視輸出格式決定是否銜接。
 
-### 實驗結果記錄（待填入）
+### 實驗結果記錄
 
 | 工具 | 中文辨識率 | 公式辨識 | 座標可用 | 執行速度 | 備註 |
 |------|-----------|---------|---------|---------|------|
-| pymupdf4llm | - | - | - | - | |
+| pymupdf4llm | 🟡 部分可用 | ❌ 完全丟失 | ❌ 純字串輸出 | 🟢 快 | 見下方詳細記錄 |
 | PaddleOCR | - | - | - | - | |
 | Marker | - | - | - | - | |
 | Pix2Text | - | - | - | - | |
 
 ---
 
+### pymupdf4llm 詳細實驗記錄（2026-03-28）
+
+**環境：** `venv_pymupdf4llm`、pymupdf 1.27.2.2、pymupdf4llm 1.27.2.2、rapidocr_onnxruntime 1.2.3
+
+**執行方式：**
+```bash
+venv_pymupdf4llm\Scripts\activate
+python experiments/ocr_pymupdf4llm.py
+```
+
+**關鍵參數：**
+- `force_ocr=True`：強制對掃描頁面執行 OCR（不設此參數則回傳空字串）
+- OCR 後端：`rapidocr_onnxruntime`（pymupdf4llm 自動偵測，無需 Tesseract）
+
+**安裝歷程中的問題：**
+
+| 問題 | 原因 | 解法 |
+|------|------|------|
+| `pymupdf==1.23.8` 安裝失敗 | Python 3.14 無預編譯套件，且需 Visual Studio 從源碼建置 | 改為 `pymupdf>=1.27.0 --only-binary=:all:` |
+| 預設呼叫回傳空字串 | 未安裝任何 OCR 後端，OCR 被靜默停用 | 加裝 `rapidocr_onnxruntime` |
+
+**輸出格式：** 純 Markdown 字串，**不含任何座標資訊**，無法銜接 `sort_blocks()`。
+
+**辨識品質觀察（以 sample.pdf 為基準）：**
+
+| 面向 | 結果 |
+|------|------|
+| 繁體中文一般文字 | 🟡 可讀，但繁簡混淆明顯（「選擇」→「暹撑」、「數學」→「敷學」） |
+| 數學公式 | ❌ 完全無法辨識分數結構（`7/2 x = 2/3 y - 1` → `=3一1`） |
+| 雙欄排版 | ❌ 左右欄混排，`sort_blocks()` 無法介入（無座標） |
+| 圖片內文字 | 🟡 有嘗試 OCR，但效果有限 |
+| 圖片本身 | 以佔位符 `==> picture [...] intentionally omitted <==` 代替 |
+
+**結論：** `pymupdf4llm` 對繁體中文掃描 PDF 的支援程度**不足以用於本專案**。主要瓶頸為：rapidocr 預設模型以簡體中文為主，且輸出不含座標，無法進行版面分析。
+
+**後續：** 已查閱社群評價，結論見下方「社群研究報告」。
+
+---
+
+### 社群研究報告（2026-03-28）
+
+#### 1. rapidocr_onnxruntime 對繁體中文的支援
+
+| 項目 | 結論 |
+|------|------|
+| 是否支援繁體中文 | 🟡 有，語言代碼為 `chinese_cht`，但**預設模型為簡體中文** |
+| 繁體模型取得方式 | 需手動下載 ONNX 模型並指定，rapidocr 本身不訓練模型，依賴 PaddleOCR 預訓練模型轉換 |
+| 社群評價 | GitHub Discussion #87：維護者指出「能辨識的語言與 PaddleOCR 相同」，但未明確說明 Traditional Chinese 預設狀態 |
+
+#### 2. pymupdf4llm OCR 語言設定現況
+
+- `ocr_language` 參數在 v0.2.8 加入（2026-01 修復）
+- 此參數**直接傳入 Tesseract**，對 rapidocr 後端無效
+- 若要讓 rapidocr 使用繁體模型，需自訂 `ocr_function` 或改用 Tesseract + chi_tra 語言包
+- **根本限制：** `to_markdown()` 輸出純字串，**無任何座標資訊**，無法銜接 `sort_blocks()`
+
+#### 3. 替代方案社群評價
+
+| 工具 | 中文支援 | 座標輸出 | 社群評價 |
+|------|---------|---------|---------|
+| **PaddleOCR (PP-OCRv5)** | ✅ 繁簡體單一模型 | ✅ bounding box | 中文場景最推薦，PP-OCRv5 比 v4 高 13 個百分點，企業等級準確率 |
+| **Surya** | ✅ 90+ 語言 | ✅ 含版面結構 | 擅長版面理解與多欄排版，適合結構化文件 |
+| **Tesseract + chi_tra** | ✅ 繁體語言包 | ✅ hOCR 格式 | 老牌工具，準確率不如現代模型，需額外安裝語言包 |
+| **Qwen2.5-VL / LLM-based** | ✅ 極高 | ❌ 需後處理 | 最高準確率但需 GPU，成本高，不適合大量批次處理 |
+
+#### 4. 整體結論
+
+> **pymupdf4llm 不適合作為本專案的主力 OCR 工具。**
+>
+> 核心問題有二：（1）預設繁體中文辨識率不足，繁簡混淆明顯；（2）輸出純字串無座標，無法進行版面分析。
+>
+> **社群最推薦用於繁體中文掃描文件的工具為 PaddleOCR（PP-OCRv5）**，原因是：繁簡體單一模型、輸出含 bounding box 座標、中文準確率最高，且可直接銜接 `sort_blocks()` 邏輯。
+
+---
+
 ## 下一步（第一階段 v2）
 
-- [ ] 依序建立各工具虛擬環境並執行實驗腳本
-- [ ] 填入上方實驗結果記錄表
-- [ ] 選定最適合工具，移植邏輯至 `src/extractor.py`
+- [x] pymupdf4llm 實驗完成，結論：不適合作為主力工具
+- [ ] 執行 PaddleOCR 實驗（社群評價最優，優先進行）
+- [ ] 執行 Marker 實驗
+- [ ] 執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）
+- [ ] 填入實驗結果記錄表，選定主力工具
+- [ ] 將主力工具移植至 `src/extractor.py`
 - [ ] 更新 `visualizer.py` 以標註 OCR 結果，重新驗證排序正確性

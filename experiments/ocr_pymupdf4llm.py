@@ -1,22 +1,29 @@
 # experiments/ocr_pymupdf4llm.py
 # 環境：venv_pymupdf4llm
 # 安裝：pip install -r requirements_pymupdf4llm.txt
+#
+# OCR 後端：rapidocr_onnxruntime（無需安裝 Tesseract，純 ONNX 模型）
+# 注意：pymupdf4llm 會依序偵測 Tesseract > RapidOCR > PaddleOCR
 
 import os
 import sys
 import json
 
-# 讓 experiments/ 能引用 src/ 的 sort_blocks
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 from utils import sort_blocks
 
 def run(input_pdf, output_dir):
     import pymupdf4llm
 
-    md_text = pymupdf4llm.to_markdown(input_pdf)
+    md_text = pymupdf4llm.to_markdown(
+        input_pdf,
+        force_ocr=True,      # 強制對所有頁面執行 OCR（掃描 PDF 必須開啟）
+        show_progress=True,
+    )
 
     result = {
         "tool": "pymupdf4llm",
+        "ocr_backend": "rapidocr_onnxruntime",
         "raw_markdown": md_text,
         "pages": []
     }

@@ -190,8 +190,8 @@ python experiments/ocr_pix2text.py
 
 | 工具 | 中文辨識率 | 公式辨識 | 座標可用 | 執行速度 | 備註 |
 |------|-----------|---------|---------|---------|------|
-| pymupdf4llm | 🟡 部分可用 | ❌ 完全丟失 | ❌ 純字串輸出 | 🟢 快 | 見下方詳細記錄 |
-| PaddleOCR | - | - | - | - | |
+| pymupdf4llm | 🟡 部分可用 | ❌ 完全丟失 | ❌ 純字串輸出 | 🟢 快 | 繁簡混淆，無座標 |
+| PaddleOCR | ✅ 繁體正確 | 🟡 待確認 | ✅ bbox + confidence | 🟡 中 | 見下方詳細記錄 |
 | Marker | - | - | - | - | |
 | Pix2Text | - | - | - | - | |
 
@@ -236,6 +236,32 @@ python experiments/ocr_pymupdf4llm.py
 
 ---
 
+### PaddleOCR 詳細實驗記錄（2026-03-29）
+
+**環境：** `venv_paddleocr`、Python 3.11.9、PaddleOCR 3.4.0、paddlepaddle 3.2.2
+
+**安裝歷程中的問題：**
+
+| 問題 | 原因 | 解法 |
+|------|------|------|
+| `show_log=False` 參數報錯 | PaddleOCR 3.x 移除此參數 | 直接刪除 |
+| `NotImplementedError: ConvertPirAttribute2RuntimeAttribute` | paddlepaddle 3.3.0+ 的 oneDNN 已知 bug（Issue #77340） | 降版至 `paddlepaddle==3.2.2` |
+| `too many values to unpack` | PaddleOCR 3.x 回傳格式從 2.x 的 list 改為 `OCRResult` 物件 | 改用 `r['dt_polys']`、`r['rec_texts']`、`r['rec_scores']` 分別取值 |
+
+**辨識品質觀察（以 sample.pdf 為基準）：**
+
+| 面向 | 結果 |
+|------|------|
+| 繁體中文一般文字 | ✅ 正確，高 confidence（0.99+） |
+| 數學公式 | 🟡 基本可讀（待後續深入確認是否足夠） |
+| 雙欄排版 | ✅ `sort_blocks()` 正確介入，左欄 → 右欄順序正確 |
+| 座標輸出 | ✅ 每個區塊含 `bbox` + `confidence`，可銜接版面分析 |
+| 第二頁 | ✅ 辨識效果合理 |
+
+**結論：** PaddleOCR 3.4.0 對繁體中文掃描考卷的辨識品質**符合本專案需求**，是目前實驗中表現最佳的工具。
+
+---
+
 ### 社群研究報告（2026-03-28）
 
 #### 1. rapidocr_onnxruntime 對繁體中文的支援
@@ -276,7 +302,8 @@ python experiments/ocr_pymupdf4llm.py
 
 - [x] pymupdf4llm 實驗完成，結論：不適合作為主力工具
 - [x] PaddleOCR 環境建立完成（Python 3.11.9、PaddleOCR 3.4.0）
-- [ ] **⬅ 目前斷點：執行 PaddleOCR 實驗腳本，審閱輸出結果**
+- [x] PaddleOCR 實驗完成，結果良好
+- [ ] **⬅ 目前斷點：執行 Marker 實驗**
 - [ ] 執行 Marker 實驗
 - [ ] 執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）
 - [ ] 填入實驗結果記錄表，選定主力工具

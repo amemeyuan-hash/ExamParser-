@@ -18,7 +18,7 @@ def run(input_pdf, output_dir):
     from paddleocr import PaddleOCR
 
     # chinese_cht = 繁體中文模型（PP-OCRv5 單一模型涵蓋繁簡）
-    ocr = PaddleOCR(lang='chinese_cht', show_log=False)
+    ocr = PaddleOCR(lang='chinese_cht')
     doc = fitz.open(input_pdf)
     pages_result = []
 
@@ -35,22 +35,28 @@ def run(input_pdf, output_dir):
         tmp_img = os.path.join(output_dir, f"_tmp_page{page_index + 1}.png")
         pix.save(tmp_img)
 
-        # OCR 辨識
-        ocr_result = ocr.ocr(tmp_img)
+        # OCR 辨識（PaddleOCR 3.x 使用 predict()）
+        ocr_result = ocr.predict(tmp_img)
         os.remove(tmp_img)
 
-        # 轉換為統一格式，座標還原至 PDF 座標系（除以縮放倍率）
-        # tuple 格式：(x0, y0, x1, y1, text, confidence, block_type)
-        # index 5 存 confidence（sort_blocks 不使用此欄位）
+        # PaddleOCR 3.x 回傳結構：OCRResult 物件（dict-like）
+        #   dt_polys  : 四邊形座標列表，每筆為 [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]
+        #   rec_texts : 對應文字列表
+        #   rec_scores: 對應信心度列表
+        # 取 [0][0] 和 [2][2] 作為矩形的左上、右下（適用非歪斜文字）
+        # 座標還原至 PDF 座標系（除以縮放倍率）
         scale = 3
         blocks = []
-        if ocr_result and ocr_result[0]:
-            for line in ocr_result[0]:
-                box, (text, confidence) = line
-                x0 = box[0][0] / scale
-                y0 = box[0][1] / scale
-                x1 = box[2][0] / scale
-                y1 = box[2][1] / scale
+        if ocr_result:
+            r = ocr_result[0]
+            polys  = r['dt_polys']
+            texts  = r['rec_texts']
+            scores = r['rec_scores']
+            for poly, text, confidence in zip(polys, texts, scores):
+                x0 = poly[0][0] / scale
+                y0 = poly[0][1] / scale
+                x1 = poly[2][0] / scale
+                y1 = poly[2][1] / scale
                 blocks.append((x0, y0, x1, y1, text, confidence, 0))
 
         sorted_blocks = sort_blocks(blocks, mid_line)

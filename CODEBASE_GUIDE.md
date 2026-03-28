@@ -48,7 +48,7 @@
 | 腳本 | 工具 | Python | 虛擬環境 | 狀態 |
 |------|------|--------|---------|------|
 | `ocr_pymupdf4llm.py` | pymupdf4llm 1.27.2.2 | 3.14 | `venv_pymupdf4llm` | ✅ 實驗完成 |
-| `ocr_paddleocr.py` | PaddleOCR 3.4.0 | **3.11.9** | `venv_paddleocr` | 🔄 環境就緒，待執行 |
+| `ocr_paddleocr.py` | PaddleOCR 3.4.0 | **3.11.9** | `venv_paddleocr` | ✅ 實驗完成，結果良好 |
 | `ocr_marker.py` | Marker | 3.14 | `venv_marker` | ⏳ 待建立 |
 | `ocr_pix2text.py` | Pix2Text | 3.14 | `venv_pix2text` | ⏳ 待建立 |
 

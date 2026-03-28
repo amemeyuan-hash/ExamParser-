@@ -45,15 +45,28 @@
 
 四個腳本各自對應一種 OCR 工具，共用統一的輸出格式，結果存至 `data/output/ocr_{工具名}/result.json`。
 
-| 腳本 | 工具 | 虛擬環境 | 依賴清單 |
-|------|------|---------|---------|
-| `ocr_pymupdf4llm.py` | pymupdf4llm | `venv_pymupdf4llm` | `requirements_pymupdf4llm.txt` |
-| `ocr_paddleocr.py` | PaddleOCR | `venv_paddleocr` | `requirements_paddleocr.txt` |
-| `ocr_marker.py` | Marker | `venv_marker` | `requirements_marker.txt` |
-| `ocr_pix2text.py` | Pix2Text | `venv_pix2text` | `requirements_pix2text.txt` |
+| 腳本 | 工具 | Python | 虛擬環境 | 狀態 |
+|------|------|--------|---------|------|
+| `ocr_pymupdf4llm.py` | pymupdf4llm 1.27.2.2 | 3.14 | `venv_pymupdf4llm` | ✅ 實驗完成 |
+| `ocr_paddleocr.py` | PaddleOCR 3.4.0 | **3.11.9** | `venv_paddleocr` | 🔄 環境就緒，待執行 |
+| `ocr_marker.py` | Marker | 3.14 | `venv_marker` | ⏳ 待建立 |
+| `ocr_pix2text.py` | Pix2Text | 3.14 | `venv_pix2text` | ⏳ 待建立 |
+
+> **注意：** `venv_paddleocr` 須使用 `C:\Python311\python.exe` 建立，paddlepaddle 尚不支援 Python 3.14。
 
 各腳本透過 `sys.path` 引用 `src/utils.py`，`sort_blocks()` 可直接複用。
 實驗進度與結果記錄見 [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md)。
+
+**`ocr_paddleocr.py` 資料流：**
+```
+PDF 頁面
+  → fitz.Matrix(3,3) 高解析度渲染
+  → 暫存 PNG（_tmp_pageN.png，執行後自動刪除）
+  → PaddleOCR(lang='chinese_cht').ocr()
+  → 四邊形座標 ÷ 3 還原至 PDF 座標系
+  → sort_blocks() 雙欄排序
+  → result.json（含 text / bbox / confidence）
+```
 
 ---
 
@@ -223,3 +236,6 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 | `full_width` 區塊全部排在最前，導致頁面中段的跨欄標題閱讀順序錯亂 | 以 `full_width` 的 Y 座標作為分節點，區段內依序輸出左欄 → 右欄 |
 | `is_left_column()` 函式從未被呼叫，為死碼 | 已刪除 |
 | `visualizer.py` 初始位於根目錄，`from utils import sort_blocks` 找不到 `src/utils.py`；移入 `src/` 後路徑基準改變，`data/` 路徑失效 | 移入 `src/`；改用 `BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))` 固定指向專案根目錄 |
+| 缺少 `.gitignore`，虛擬環境（venv_* 合計 ~1.4GB）被 git 視為待追蹤檔案，導致 commit 操作報錯 | 建立 `.gitignore`，排除 `venv_*/`、`data/output/`、`__pycache__/`、`.claude/`、`.vscode/` |
+
+> **學習筆記：** 建立專案的第一步應先建立 `.gitignore`，尤其是有虛擬環境的 Python 專案。venv 只是執行環境，透過 `requirements*.txt` 即可重建，不需要也不應該入版控。判斷標準：**「能重新產生的東西不入版控」**。

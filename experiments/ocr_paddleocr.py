@@ -1,6 +1,10 @@
 # experiments/ocr_paddleocr.py
-# 環境：venv_paddleocr
+# 環境：venv_paddleocr（Python 3.11.9）
 # 安裝：pip install -r requirements_paddleocr.txt
+#
+# PaddleOCR 3.4.0 + paddlepaddle 3.3.1
+# 繁體中文模型：lang='chinese_cht'
+# 輸出含 bounding box 座標，可銜接 sort_blocks()
 
 import os
 import sys
@@ -13,7 +17,8 @@ def run(input_pdf, output_dir):
     import fitz
     from paddleocr import PaddleOCR
 
-    ocr = PaddleOCR(use_angle_cls=True, lang='ch')
+    # chinese_cht = 繁體中文模型（PP-OCRv5 單一模型涵蓋繁簡）
+    ocr = PaddleOCR(lang='chinese_cht', show_log=False)
     doc = fitz.open(input_pdf)
     pages_result = []
 
@@ -21,15 +26,22 @@ def run(input_pdf, output_dir):
         page = doc[page_index]
         mid_line = page.rect.width / 2
 
-        # 將頁面渲染為高解析度圖片
-        mat = fitz.Matrix(3, 3)  # 3x 放大 ≈ 216 DPI
+        # 頁面轉高解析度圖片（3x ≈ 216 DPI）
+        mat = fitz.Matrix(3, 3)
         pix = page.get_pixmap(matrix=mat)
-        img_bytes = pix.tobytes("png")
 
-        # PaddleOCR 辨識
-        ocr_result = ocr.ocr(img_bytes, cls=True)
+        # 存為暫存 PNG（PaddleOCR 3.x 接受路徑或 numpy array）
+        os.makedirs(output_dir, exist_ok=True)
+        tmp_img = os.path.join(output_dir, f"_tmp_page{page_index + 1}.png")
+        pix.save(tmp_img)
 
-        # 轉換為統一格式（座標需除以縮放倍率還原至 PDF 座標系）
+        # OCR 辨識
+        ocr_result = ocr.ocr(tmp_img)
+        os.remove(tmp_img)
+
+        # 轉換為統一格式，座標還原至 PDF 座標系（除以縮放倍率）
+        # tuple 格式：(x0, y0, x1, y1, text, confidence, block_type)
+        # index 5 存 confidence（sort_blocks 不使用此欄位）
         scale = 3
         blocks = []
         if ocr_result and ocr_result[0]:
@@ -39,21 +51,29 @@ def run(input_pdf, output_dir):
                 y0 = box[0][1] / scale
                 x1 = box[2][0] / scale
                 y1 = box[2][1] / scale
-                # 組成 sort_blocks 所需的 7 元素 tuple
-                blocks.append((x0, y0, x1, y1, text, 0, 0))
+                blocks.append((x0, y0, x1, y1, text, confidence, 0))
 
         sorted_blocks = sort_blocks(blocks, mid_line)
 
         pages_result.append({
             "page": page_index + 1,
             "blocks": [
-                {"text": b[4], "bbox": list(b[:4]), "confidence": None}
+                {
+                    "text": b[4],
+                    "bbox": [round(v, 2) for v in b[:4]],
+                    "confidence": round(b[5], 4)
+                }
                 for b in sorted_blocks
             ]
         })
 
-    result = {"tool": "paddleocr", "pages": pages_result}
-    os.makedirs(output_dir, exist_ok=True)
+    result = {
+        "tool": "paddleocr",
+        "version": "3.4.0",
+        "lang": "chinese_cht",
+        "pages": pages_result
+    }
+
     out_path = os.path.join(output_dir, "result.json")
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=4)

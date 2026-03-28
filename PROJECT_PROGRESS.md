@@ -123,31 +123,50 @@ requirements_pix2text.txt
 
 ### 虛擬環境建立指令（每個工具獨立執行）
 
+> ⚠️ **Python 版本注意：** paddlepaddle / PaddleOCR 需要 Python 3.11，其他工具使用預設 Python 3.14。
+
 ```bash
-# pymupdf4llm
+# pymupdf4llm（Python 3.14）✅ 已完成
 python -m venv venv_pymupdf4llm
 venv_pymupdf4llm\Scripts\activate
 pip install -r requirements_pymupdf4llm.txt
 python experiments/ocr_pymupdf4llm.py
 
-# PaddleOCR
-python -m venv venv_paddleocr
+# PaddleOCR（Python 3.11 專用）✅ 已完成
+C:\Python311\python.exe -m venv venv_paddleocr
 venv_paddleocr\Scripts\activate
 pip install -r requirements_paddleocr.txt
 python experiments/ocr_paddleocr.py
 
-# Marker
+# Marker（Python 3.14）
 python -m venv venv_marker
 venv_marker\Scripts\activate
 pip install -r requirements_marker.txt
 python experiments/ocr_marker.py
 
-# Pix2Text
+# Pix2Text（Python 3.14）
 python -m venv venv_pix2text
 venv_pix2text\Scripts\activate
 pip install -r requirements_pix2text.txt
 python experiments/ocr_pix2text.py
 ```
+
+### 已確認環境版本
+
+| 工具 | Python | 版本 | 備註 |
+|------|--------|------|------|
+| pymupdf4llm | 3.14.0 | 1.27.2.2 | rapidocr_onnxruntime 作為 OCR 後端 |
+| PaddleOCR | **3.11.9** | 3.4.0 | paddlepaddle 3.3.1，繁體中文模型 `chinese_cht` |
+| Marker | 3.14.0 | 待安裝 | |
+| Pix2Text | 3.14.0 | 待安裝 | |
+
+### Python 版本相容性問題記錄（2026-03-28）
+
+**問題：** paddlepaddle 與 PaddleOCR 3.x 均無 Python 3.14 的預編譯套件。
+
+**解法：** 在系統上額外安裝 Python 3.11.9（路徑 `C:\Python311`），以 `C:\Python311\python.exe -m venv` 建立獨立環境。Python 3.14 與 3.11 透過 py launcher 並存，互不干擾。
+
+**未來考量：** 若 PaddleOCR 最終選為主力工具，整個專案的 Python 版本需統一至 3.11，或等待官方釋出 3.14 支援。
 
 ### 各腳本統一輸出格式
 
@@ -256,7 +275,8 @@ python experiments/ocr_pymupdf4llm.py
 ## 下一步（第一階段 v2）
 
 - [x] pymupdf4llm 實驗完成，結論：不適合作為主力工具
-- [ ] 執行 PaddleOCR 實驗（社群評價最優，優先進行）
+- [x] PaddleOCR 環境建立完成（Python 3.11.9、PaddleOCR 3.4.0）
+- [ ] **⬅ 目前斷點：執行 PaddleOCR 實驗腳本，審閱輸出結果**
 - [ ] 執行 Marker 實驗
 - [ ] 執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）
 - [ ] 填入實驗結果記錄表，選定主力工具

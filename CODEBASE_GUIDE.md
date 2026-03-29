@@ -50,9 +50,9 @@
 | `ocr_pymupdf4llm.py` | pymupdf4llm 1.27.2.2 | 3.14 | `venv_pymupdf4llm` | ✅ 實驗完成 |
 | `ocr_paddleocr.py` | PaddleOCR 3.4.0 | **3.11.9** | `venv_paddleocr` | ✅ 實驗完成，結果良好 |
 | `ocr_marker.py` | Marker 1.10.2 | **3.11.9** | `venv_marker` | ✅ 實驗完成，LaTeX 公式辨識優異 |
-| `ocr_pix2text.py` | Pix2Text | 3.14 | `venv_pix2text` | ⏳ 待建立 |
+| `ocr_pix2text.py` | Pix2Text 1.1.6 | **3.11.9** | `venv_pix2text` | ✅ 實驗完成，公式品質低於 Marker |
 
-> **注意：** `venv_paddleocr` 與 `venv_marker` 須使用 `C:\Python311\python.exe` 建立，paddlepaddle 與 surya-ocr 均不支援 Python 3.14。
+> **注意：** `venv_paddleocr`、`venv_marker`、`venv_pix2text` 均須使用 `C:\Python311\python.exe` 建立，paddlepaddle、surya-ocr、CnOCR 均不支援 Python 3.14。
 
 各腳本透過 `sys.path` 引用 `src/utils.py`，`sort_blocks()` 可直接複用。
 實驗進度與結果記錄見 [PROJECT_PROGRESS.md](PROJECT_PROGRESS.md)。

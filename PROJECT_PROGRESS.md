@@ -138,14 +138,14 @@ venv_paddleocr\Scripts\activate
 pip install -r requirements_paddleocr.txt
 python experiments/ocr_paddleocr.py
 
-# Marker（Python 3.14）
-python -m venv venv_marker
+# Marker（Python 3.11 專用）
+C:\Python311\python.exe -m venv venv_marker
 venv_marker\Scripts\activate
 pip install -r requirements_marker.txt
 python experiments/ocr_marker.py
 
-# Pix2Text（Python 3.14）
-python -m venv venv_pix2text
+# Pix2Text（Python 3.11 專用）
+C:\Python311\python.exe -m venv venv_pix2text
 venv_pix2text\Scripts\activate
 pip install -r requirements_pix2text.txt
 python experiments/ocr_pix2text.py
@@ -158,7 +158,7 @@ python experiments/ocr_pix2text.py
 | pymupdf4llm | 3.14.0 | 1.27.2.2 | rapidocr_onnxruntime 作為 OCR 後端 |
 | PaddleOCR | **3.11.9** | 3.4.0 | paddlepaddle 3.3.1，繁體中文模型 `chinese_cht` |
 | Marker | **3.11.9** | 1.10.2 | surya-ocr 0.17.1，Python 3.14 不相容 |
-| Pix2Text | 3.14.0 | 待安裝 | |
+| Pix2Text | **3.11.9** | 1.1.6 | CnOCR 依賴套件與 Python 3.14 不相容 |
 
 ### Python 版本相容性問題記錄（2026-03-28）
 
@@ -166,7 +166,7 @@ python experiments/ocr_pix2text.py
 
 **解法：** 在系統上額外安裝 Python 3.11.9（路徑 `C:\Python311`），以 `C:\Python311\python.exe -m venv` 建立獨立環境。Python 3.14 與 3.11 透過 py launcher 並存，互不干擾。
 
-**未來考量：** 若 PaddleOCR 最終選為主力工具，整個專案的 Python 版本需統一至 3.11，或等待官方釋出 3.14 支援。
+**結論：** 四個實驗工具中，三個（PaddleOCR、Marker、Pix2Text）需要 Python 3.11。**主力工具 Marker 使用 Python 3.11**，後續將整個專案統一至 Python 3.11 開發環境。
 
 ### 各腳本統一輸出格式
 
@@ -191,11 +191,9 @@ python experiments/ocr_pix2text.py
 | 工具 | 中文辨識率 | 公式辨識 | 座標可用 | 執行速度 | 備註 |
 |------|-----------|---------|---------|---------|------|
 | pymupdf4llm | 🟡 部分可用 | ❌ 完全丟失 | ❌ 純字串輸出 | 🟢 快 | 繁簡混淆，無座標 |
-| PaddleOCR | ✅ 繁體正確 | 🟡 待確認 | ✅ bbox + confidence | 🟡 中 | 見下方詳細記錄 |
+| PaddleOCR | ✅ 繁體正確 | ❌ 純文字 | ✅ bbox + confidence | 🟡 中（~10 秒） | 見下方詳細記錄 |
 | Marker | ✅ 繁體正確 | ✅ LaTeX 輸出 | ✅ bbox（float） | 🔴 慢（~8 分鐘 CPU） | 見下方詳細記錄 |
-| Pix2Text | - | - | - | - | |
-
----
+| Pix2Text | ➖ 未測試 | 🟡 結構可辨，排版雜亂 | ➖ 未取得 | 🟡 中（~1 分鐘/頁） | 見下方詳細記錄 |
 
 ---
 
@@ -363,6 +361,87 @@ Marker 內建的 layout analysis 會自動將頁面區塊分類為 `PageHeader`�
 
 ---
 
+### 實驗四：Pix2Text（2026-03-29）
+
+**環境：** `venv_pix2text`、Python 3.11.9、pix2text 1.1.6、ONNX Runtime 1.24.4（CPUExecutionProvider）
+
+**實驗定位調整：** 因 Pix2Text 原本定位為公式 OCR 輔助工具而非全頁辨識主力，本次實驗**跳過全頁文字辨識測試**，專注測試：
+1. `recognize_formula()`：對 Marker 標記的 Equation block 裁切圖做精確公式辨識
+2. `recognize()`：全頁自動偵測公式能力
+
+**安裝歷程中的問題：**
+
+| 問題 | 原因 | 解法 |
+|------|------|------|
+| `pip install -r requirements_pix2text.txt` 報 `UnicodeDecodeError: cp950` | Windows pip 用系統編碼（cp950）讀取 requirements 檔，含中文注解的 UTF-8 檔案無法解碼 | 將 requirements 的注解改為純 ASCII |
+| `fitz.Pixmap(pix, crop_rect.irect)` 報 `TypeError: isinstance() arg 2 must be a type` | 新版 PyMuPDF API 變更，此建構式不再接受 `IRect` 裁切參數 | 改用 `page.get_pixmap(matrix=mat, clip=clip_rect)` 直接渲染裁切區域 |
+
+> **學習：** Windows 開發環境中，requirements.txt 的注解應全用 ASCII（英文或省略），避免與系統編碼衝突。這個問題在其他工具的 requirements 中也存在，只是恰好路徑中沒有中文字元而沒有觸發。
+
+**測試樣本說明：** sample.pdf 中 Marker 僅標記出 **1 個** Equation block（第 2 頁的多行豎式），其餘 inline 公式（`\frac{7}{2}x` 等）全部內嵌在 ListItem 裡，**無獨立 bbox**。因此：
+- `formula_crops`（裁切測試）：1 個樣本
+- 全頁 `recognize()` 偵測：第 1 頁偵測到 54 個 embedding，第 2 頁因記憶體不足失敗
+
+**辨識品質觀察（唯一的 Equation block 對照）：**
+
+| | 內容 |
+|---|---|
+| Marker 輸出 | `\begin{array}{r} -x-2y+2 \\ +) \quad 3x+5y-9 \\ \hline ax+by+c \end{array}` |
+| Pix2Text 輸出 | `\begin{array}{c}{\}\\ {\frac{\}{+}\ )\begin{array}{r}...\end{array}}\\ \hline{ax+by+c}` |
+
+核心數學內容（`-x-2y+2`、`3x+5y-9`、`ax+by+c`）辨識到了，但排版語法混亂：多餘的 `\frac{\}{...}`、`{\ }`，巢狀 array 結構錯誤。Marker 的輸出明顯更乾淨、正確。
+
+**全頁 recognize() 問題：**
+
+| 問題 | 說明 |
+|------|------|
+| 第 1 頁 54 個 embedding 全部遺失 | 腳本過濾 `type in ("isolated", "embedding", "formula")`，但實際回傳的 `type` 值為 `None`，全被過濾 |
+| 第 2 頁 `recognize()` 報 `bad allocation` | 全頁整圖推理記憶體不足，整頁測試失敗 |
+
+> 以上兩個問題是腳本設計問題，不影響公式辨識品質的評估結論。
+
+**執行速度：** 每頁約 1 分鐘（含公式偵測 MFD + 公式辨識 MFR），比 Marker 快但比 PaddleOCR 慢。
+
+**結論：** Pix2Text 對單一公式圖片的辨識能力**不如 Marker**：結構捕捉有限，LaTeX 語法雜亂。考量 Marker 已能一次產出完整版面分析 + 乾淨 LaTeX，**Pix2Text 在本專案中不需要加入管線**。
+
+#### 技術學習筆記
+
+**1. requirements.txt 的編碼問題**
+
+pip 在 Windows 上以系統預設編碼（通常是 cp950 / Big5）讀取 requirements 檔案。若檔案含有 UTF-8 的中文字元，會在 pip 解析時報錯：
+
+```
+UnicodeDecodeError: 'cp950' codec can't decode byte 0x88
+```
+
+**根本解法**：requirements.txt 的注解一律使用 ASCII（英文），絕對不放中文。
+本專案中其他三個 requirements 檔的中文注解，雖然目前沒有觸發，但存在潛在風險，已在本次 `requirements_pix2text.txt` 改為英文，其餘可在後續整理時一併修正。
+
+---
+
+**2. PyMuPDF 裁切圖片的正確 API**
+
+不同版本的 PyMuPDF 裁切 Pixmap 的方式不同：
+
+```python
+# 舊版（已失效）
+crop_pix = fitz.Pixmap(pix, crop_rect.irect)
+
+# 新版（1.27+）：直接用 clip= 渲染指定矩形區域，更簡潔
+crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
+# clip_rect 使用 PDF 座標系，不需手動乘以渲染倍率
+```
+
+`clip=` 的優點：渲染時直接限定區域，不需先渲染整頁再裁切，記憶體使用更少。
+
+---
+
+**3. Pix2Text recognize() 的回傳結構**
+
+`p2t.recognize(image)` 回傳的 list 中，每個元素的 `type` 欄位實際值為 `None`（而非文件說明的 `"isolated"`/`"embedding"`），版本差異導致 API 行為不一致。正確的判斷方式應先 `print(item)` 確認實際結構，再決定過濾條件。
+
+---
+
 ### 社群研究報告（2026-03-28）
 
 #### 1. rapidocr_onnxruntime 對繁體中文的支援
@@ -399,13 +478,47 @@ Marker 內建的 layout analysis 會自動將頁面區塊分類為 `PageHeader`�
 
 ---
 
+---
+
+## OCR 工具比較總結與工具選定（2026-03-29）
+
+### 四工具比較表
+
+| 工具 | 繁體中文 | 數學公式 | bbox | 速度 | 適用性 |
+|------|---------|---------|------|------|--------|
+| pymupdf4llm | ❌ 繁簡混淆 | ❌ 完全丟失 | ❌ 無座標 | 🟢 快 | ❌ 不適合 |
+| PaddleOCR | ✅ 高準確率 | ❌ 純文字 | ✅ 有 | 🟢 快 | 🟡 文字層可用，公式不足 |
+| **Marker** | ✅ 高準確率 | ✅ LaTeX | ✅ 有 | 🔴 慢 | ✅ **最完整** |
+| Pix2Text | ➖ 未測 | 🟡 結構雜亂 | ➖ 未取得 | 🟡 中 | ❌ 低於 Marker |
+
+### 工具選定決策
+
+> **主力工具選定：Marker**
+>
+> 理由：四個工具中唯一能同時輸出繁體中文文字 + LaTeX 公式 + 表格 HTML + bbox 座標的工具。台灣數學考卷的核心挑戰正是文字與公式並存，Marker 是唯一一次解決這兩個問題的選項。
+>
+> **執行速度問題：** 目前 CPU 推理約 8 分鐘/份，作為開發工具或批次處理可以接受；若未來需要即時處理，評估 GPU 環境（surya-ocr 支援 CUDA）。
+
+### 未解決的驗證項目
+
+在將 Marker 移植至正式管線前，需確認：
+
+| 項目 | 說明 |
+|------|------|
+| **雙欄排序驗證** | Marker 內建 layout analysis 的閱讀順序是否與台灣考卷左欄 → 右欄一致，特別是有跨欄標題的情況 |
+| **ListGroup 遞迴提取** | 目前 result.json 只有 top-level block，題目文字藏在 `children` 裡，需要遞迴解析 |
+| **負號遺失問題** | 部分減號在 Marker 輸出中變成空白，出現頻率與影響範圍待確認 |
+
+---
+
 ## 下一步（第一階段 v2）
 
-- [x] pymupdf4llm 實驗完成，結論：不適合作為主力工具
-- [x] PaddleOCR 環境建立完成（Python 3.11.9、PaddleOCR 3.4.0）
-- [x] PaddleOCR 實驗完成，結果良好
+- [x] pymupdf4llm 實驗完成，結論：不適合
+- [x] PaddleOCR 實驗完成，文字層良好但公式不足
 - [x] Marker 實驗完成，繁體中文與 LaTeX 公式辨識優異
-- [ ] **⬅ 目前斷點：執行 Pix2Text 實驗（定位為公式 OCR 輔助，非主力）**
-- [ ] 填入實驗結果記錄表，選定主力工具
-- [ ] 將主力工具移植至 `src/extractor.py`
-- [ ] 更新 `visualizer.py` 以標註 OCR 結果，重新驗證排序正確性
+- [x] Pix2Text 實驗完成，公式辨識品質低於 Marker
+- [x] **四工具比較完成，選定 Marker 為主力工具**
+- [ ] **⬅ 目前斷點：將 Marker 移植至 `src/extractor.py`**
+- [ ] 遞迴解析 Marker JSON 的 `children`，取得完整文字內容
+- [ ] 驗證 Marker 雙欄排序是否符合考卷閱讀順序
+- [ ] 更新 `visualizer.py` 以標註 Marker OCR 結果

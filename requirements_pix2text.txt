@@ -1,3 +1,4 @@
-pymupdf==1.23.8
-pix2text
-torch
+# Python 3.11 only (CnOCR incompatible with Python 3.14)
+# Setup: C:\Python311\python.exe -m venv venv_pix2text
+pix2text==1.1.6
+pymupdf>=1.27.0 --only-binary=:all:

@@ -545,7 +545,11 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 - [x] **圖片截取與題目關聯邏輯實作完成**（2026-03-30）：`_extract_figures()` + `_associate_figures()` 正確運作
 - [x] **`visualizer.py` 更新完成**（2026-03-30）：改為從 `extracted_data.json` 讀取，依 `block_type` 色碼標框，支援 `--input/--json/--output` 參數
 - [x] **`main.py` 輸出格式與 JSON schema 確認一致**（2026-03-30）：補充 Figure 專屬欄位、修正 `image_path` 為相對路徑
-- [ ] **⬅ 目前斷點：引入不同樣本（台灣不同版本考卷）進行測試**
+- [x] **多樣本測試完成**（2026-03-31）：5 份樣本全部跑通，發現 3 類 Marker 圖形偵測限制，詳見 `TEST_REPORT.md` 場次 #1
+- [ ] **⬅ 目前斷點：討論並評估圖形偵測缺失的修正方向**
+  - 🔴 有外框選擇題塌縮為單一 Form（sample2、sample4）
+  - 🟡 有實質內容圖形未被偵測（sample3 P1/P2）
+  - 🟡 小型幾何線稿圖低於 Marker 偵測門檻（sample5）
 
 ### 圖片處理能力說明
 

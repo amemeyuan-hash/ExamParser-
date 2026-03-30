@@ -16,10 +16,12 @@ from utils import sort_blocks
 
 
 class ExamExtractor:
-    def __init__(self, pdf_path, figure_output_dir=None):
+    def __init__(self, pdf_path, figure_output_dir=None, image_path_base=None):
         self.pdf_path = pdf_path
         # Figure 截圖的輸出目錄；None 表示不截圖，只記錄 bbox
         self.figure_output_dir = figure_output_dir
+        # JSON 中 image_path 相對於此目錄輸出；None 表示保留絕對路徑
+        self.image_path_base = image_path_base
         self._model_dict = None
 
     def _get_model_dict(self):
@@ -237,5 +239,8 @@ class ExamExtractor:
             filename = f"figure_p{page_index + 1}_{fig_counter}.png"
             out_path = os.path.join(self.figure_output_dir, filename)
             pix.save(out_path)
-            block["image_path"] = out_path
+            if self.image_path_base:
+                block["image_path"] = os.path.relpath(out_path, self.image_path_base)
+            else:
+                block["image_path"] = out_path
             fig_counter += 1

@@ -118,10 +118,24 @@ python src/main.py --input data/input/sample.pdf
       "block_type": "Figure",
       "bbox": [x0, y0, x1, y1],
       "content": null,
-      "image_path": "data/output/figures/figure_p1_0.png"
+      "image_path": "data/output/figures/figure_p1_0.png",
+      "related_block_index": 1,
+      "related_content": "( )1.下圖是一個數學遊戲..."
     }
   ]
 }
+```
+
+**欄位說明：**
+
+| 欄位 | 所有 block | 僅 Figure | 說明 |
+|------|:---------:|:---------:|------|
+| `block_type` | ✅ | ✅ | Marker 語意分類 |
+| `bbox` | ✅ | ✅ | `[x0, y0, x1, y1]`，PDF 標準座標系 |
+| `content` | ✅ | — | 純文字（含 LaTeX `$...$`）；Figure 固定為 `null` |
+| `image_path` | — | ✅ | 相對於專案根目錄的 PNG 路徑；未開啟 `--figures` 時為 `null` |
+| `related_block_index` | — | ✅ | 關聯題目在同頁 `blocks` 陣列中的索引 |
+| `related_content` | — | ✅ | 關聯題目 `content` 前 60 字（供快速人工核查）
 ```
 
 **已知 Marker OCR 限制（非 extractor.py 問題）：**
@@ -136,20 +150,33 @@ python src/main.py --input data/input/sample.pdf
 
 ### `src/visualizer.py` — 排版偵錯視覺化工具
 
-**功能：** 將 `sort_blocks()` 的排序結果直接標註在 PDF 上，方便人工驗證閱讀順序是否正確。輸出一份新的 PDF，每個文字區塊會標上紅框與綠色序號。
+**第二階段更新（2026-03-30）**：改為從 `extracted_data.json` 讀取 Marker OCR 結果，不再重跑 Marker（避免 ~8 分鐘等待）。
 
 **視覺化內容：**
 - 藍色垂直線：頁面中線（雙欄判斷基準）
-- 紅色方框：每個被偵測到的文字區塊邊界
-- 綠色序號 `#1`, `#2`...：`sort_blocks()` 排序後的閱讀順序
+- 色框 + `#N TYPE` 序號標籤：依 `block_type` 區分顏色
 
-**使用方式（從專案根目錄執行）：**
+| 顏色 | block_type |
+|------|-----------|
+| 紅 | ListItem |
+| 綠 | SectionHeader |
+| 橙 | Figure |
+| 藍 | Table |
+| 紫 | Equation |
+| 棕 | Text |
+| 灰 | Form |
+
+**使用方式：**
 
 ```bash
+# 使用預設路徑（data/input/sample.pdf + data/output/extracted_data.json）
 python src/visualizer.py
+
+# 指定不同樣本（換考卷測試時使用）
+python src/visualizer.py --input data/input/other.pdf --json data/output/other.json --output data/output/other_viz.pdf
 ```
 
-輸出檔案位於 `data/output/debug_visualization.pdf`。
+> 須先執行 `python src/main.py --input <pdf>` 產出對應的 `extracted_data.json`，再執行 visualizer。
 
 **路徑設計：** 使用 `__file__` 推算專案根目錄，確保無論從哪個目錄執行都能找到正確的 `data/` 路徑：
 

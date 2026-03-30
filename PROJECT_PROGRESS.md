@@ -543,8 +543,9 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 - [x] 以 `sample.pdf` 驗證：2 頁 45 個區塊，繁體中文、LaTeX、Table 均正確輸出
 - [x] **雙欄排序驗證完成**（2026-03-30）：`sort_blocks()` 在 Marker bbox 上運作正常，左欄 → 右欄順序完全正確
 - [x] **圖片截取與題目關聯邏輯實作完成**（2026-03-30）：`_extract_figures()` + `_associate_figures()` 正確運作
-- [ ] **⬅ 目前斷點：更新 `visualizer.py`，改為標註 Marker OCR 的 block bbox 與閱讀序號**
-- [ ] 確認 `main.py` 輸出格式與第二階段 JSON schema 一致
+- [x] **`visualizer.py` 更新完成**（2026-03-30）：改為從 `extracted_data.json` 讀取，依 `block_type` 色碼標框，支援 `--input/--json/--output` 參數
+- [x] **`main.py` 輸出格式與 JSON schema 確認一致**（2026-03-30）：補充 Figure 專屬欄位、修正 `image_path` 為相對路徑
+- [ ] **⬅ 目前斷點：引入不同樣本（台灣不同版本考卷）進行測試**
 
 ### 圖片處理能力說明
 

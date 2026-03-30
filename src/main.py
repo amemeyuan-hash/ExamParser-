@@ -46,7 +46,7 @@ def main():
     if figure_dir:
         print(f"Figure 截圖輸出至: {figure_dir}")
 
-    extractor = ExamExtractor(args.input, figure_output_dir=figure_dir)
+    extractor = ExamExtractor(args.input, figure_output_dir=figure_dir, image_path_base=BASE_DIR)
     data = extractor.extract_raw_data()
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)

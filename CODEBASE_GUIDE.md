@@ -1,11 +1,13 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明目前各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`
+> 目前所在分支：`ocr-experiment`（第二階段，整合 Marker 至正式管線）
 
 ---
 
 ## 一、整體執行流程
+
+> ⚠️ **第二階段進行中：** 下方流程為目標架構，`src/extractor.py` 正在重寫中。
 
 ```
 使用者在終端機輸入指令
@@ -14,15 +16,15 @@
   main.py  ←── 接收 --input 參數（PDF 路徑）
         │
         ▼
-  ExamExtractor（extractor.py）
+  ExamExtractor（extractor.py）← 第二階段重寫為 Marker 管線
         │
-        ├─ 用 PyMuPDF 開啟 PDF
+        ├─ Marker PdfConverter 開啟 PDF
         │
-        ├─ 對每一頁執行：
-        │     ├─ 取得所有文字區塊（含座標）
-        │     └─ 呼叫 sort_blocks()（utils.py）排序
+        ├─ 對每一頁執行 layout analysis：
+        │     ├─ 取得 block（含 block_type / bbox / html）
+        │     └─ 遞迴解析 block.children 取得完整文字
         │
-        └─ 回傳結構化資料
+        └─ 回傳結構化資料（文字 + LaTeX + bbox）
         │
         ▼
   main.py 將結果存成 data/output/extracted_data.json
@@ -36,8 +38,8 @@
 
 | 分支 | 用途 |
 |------|------|
-| `master` | 穩定版本，存放已驗證的第一階段 CLI 原型 |
-| `ocr-experiment` | OCR 工具試驗，`experiments/` 內四個工具並行開發，不影響 `src/` |
+| `master` | 穩定版本，存放已驗證的第一階段 CLI 原型（PyMuPDF 文字層） |
+| `ocr-experiment` | 第二階段開發分支：OCR 工具試驗完成，正在將 Marker 整合至 `src/` |
 
 ---
 
@@ -91,14 +93,13 @@ python src/main.py --input data/input/sample.pdf
 
 ### `src/extractor.py` — 核心提取邏輯
 
-**功能：** 開啟 PDF，逐頁掃描，取得每個文字區塊的「內容 + 座標」。
+**第二階段重寫完成（2026-03-30）**，以 Marker PdfConverter 管線取代舊有 `get_text("blocks")` 邏輯。
 
-```python
-self.doc = fitz.open(pdf_path)        # 用 PyMuPDF 開啟 PDF
-mid_line = page.rect.width / 2        # 計算頁面水平中線（用來判斷左欄/右欄）
-raw_blocks = page.get_text("blocks")  # 取得該頁所有文字區塊
-sorted_blocks = sort_blocks(...)      # 重新排序（確保閱讀順序正確）
-```
+**核心方法：**
+- `_get_model_dict()`：延遲載入 Marker 模型，避免 import 時佔用記憶體
+- `_flatten_block(block)`：遞迴展開 `ListGroup → ListItem`，過濾 PageHeader/PageFooter
+- `_html_to_text(html)`：inline `<math>` 轉為 `$...$`，block `<math>` 轉為 `$$...$$`
+- `_extract_figures()`：以 Marker `Figure` bbox 呼叫 `page.get_pixmap(clip=)` 截圖
 
 **輸出格式（每一頁）：**
 
@@ -107,15 +108,25 @@ sorted_blocks = sort_blocks(...)      # 重新排序（確保閱讀順序正確�
   "page": 1,
   "blocks": [
     {
-      "text": "第一題 下列何者...",
-      "bbox": [x0, y0, x1, y1]   // 區塊的左上角和右下角座標
+      "block_type": "ListItem",
+      "bbox": [x0, y0, x1, y1],
+      "content": "( )1. 下列何者...",
+      "image_path": null
+    },
+    {
+      "block_type": "Figure",
+      "bbox": [x0, y0, x1, y1],
+      "content": null,
+      "image_path": "data/output/figures/figure_p1_0.png"
     }
   ]
 }
 ```
 
-> `bbox` 是 bounding box 的縮寫，代表區塊在頁面上的位置（單位：像素點）。
-> 這組座標未來會用來「將文字與旁邊的圖片對應起來」。
+**已知 Marker OCR 限制（非 extractor.py 問題）：**
+- 緊密版面區塊的選項文字偶有遺漏（如 `(A)` 後的中文字）
+- 無特殊排版結構的線性方程式（`4x+3y=7`）不會加 `<math>` 標籤
+- 預定功能基本實現後再提升辨識完整度
 
 ---
 
@@ -193,7 +204,8 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 | 取得頁面尺寸             | `page.rect.width / height`                 |
 | 取得文字區塊             | `page.get_text("blocks")`                  |
 | 取得圖片（第二階段）     | `page.get_images()`                        |
-| 高解析度截圖（第二階段） | `page.get_pixmap(matrix=fitz.Matrix(3,3))` |
+| 高解析度截圖 | `page.get_pixmap(matrix=fitz.Matrix(3,3))` |
+| 指定區域截圖（Figure 截取） | `page.get_pixmap(matrix=fitz.Matrix(3,3), clip=fitz.Rect(x0,y0,x1,y1))` |
 
 **`get_text("blocks")` 回傳的每筆資料格式：**
 
@@ -216,13 +228,13 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ### 功能限制（待後續階段處理）
 
-| 問題             | 原因                                       | 預計解決方式           |
+| 問題             | 狀態                                       | 解決方式               |
 | ---------------- | ------------------------------------------ | ---------------------- |
-| 無法讀取掃描文字 | 掃描 PDF 無文字層，需 OCR                  | 第一階段 v2（OCR 管線）|
-| 數學公式變成亂碼 | 一般 OCR 無法辨識數學符號                  | 第二階段（Pix2Text）   |
-| 圖片尚未提取     | 目前只處理文字區塊                         | 第二階段               |
-| 文字與圖片未關聯 | bbox 已儲存，但關聯邏輯未寫                | 第二階段               |
-| 無法輸出 Word    | 只輸出 JSON                                | 第三階段               |
+| 無法讀取掃描文字 | ✅ 已解決（第二階段）                       | Marker PdfConverter OCR 管線 |
+| 數學公式變成亂碼 | ✅ 已解決（第二階段）                       | Marker 輸出標準 LaTeX  |
+| 圖片尚未提取     | ⏳ 第二階段進行中                           | Marker 偵測 Figure bbox → PyMuPDF `get_pixmap(clip=)` 截圖 |
+| 文字與圖片未關聯 | ⏳ 第二階段進行中                           | 依 bbox 空間距離，判斷圖片屬於哪一題 |
+| 無法輸出 Word    | ⏳ 待處理                                  | 第三階段               |
 
 ---
 

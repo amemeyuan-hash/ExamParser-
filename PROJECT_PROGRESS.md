@@ -54,43 +54,34 @@
 
 > **目標考卷大部分為掃描 PDF，專案核心管線改為以 OCR 為基礎的掃描文件處理流程。**
 
-### 新管線架構（規劃中）
+### 新管線架構（已選定 Marker，2026-03-29）
 
 ```
 掃描 PDF
     │
     ▼
-① 頁面轉高解析度影像
-   PyMuPDF: page.get_pixmap(matrix=fitz.Matrix(3,3))
+① PdfConverter（Marker）
+   create_model_dict() 載入所有模型
     │
     ▼
-② OCR 文字辨識（含座標）
-   候選工具：PaddleOCR / Tesseract / pymupdf4llm / Marker
+② Marker 內建 layout analysis
+   自動分類：ListGroup / SectionHeader / Equation / Table / Figure
+   每個 block 含 bbox 座標 + html（LaTeX / HTML）
     │
     ▼
-③ 版面分析與排序           ← sort_blocks() 可直接複用
-   雙欄偵測、跨欄標題分節
-    │
-    ├─────────────────────────┐
-    ▼                         ▼
-④ 文字區域輸出            ⑤ 數學公式區域 → Pix2Text → LaTeX
-   結構化 JSON
+③ 遞迴解析 block.children        ← 待實作（第二階段）
+   取得 ListItem 完整文字內容
     │
     ▼
-⑥ 圖形區域擷取（高倍率截圖）
+④ 雙欄排序驗證                    ← 待驗證（第二階段）
+   Marker layout order 是否符合台灣考卷左欄 → 右欄
     │
     ▼
-⑦ 最終輸出：JSON / Word
+⑤ 結構化輸出：JSON（含文字 + LaTeX + bbox）
+    │
+    ▼
+⑥ 最終輸出：Word（第三階段）
 ```
-
-### 各工具評估（待確認）
-
-| 工具 | 用途 | 優點 | 待確認 |
-|------|------|------|--------|
-| `pymupdf4llm` | 全頁 OCR + 版面分析 | 與現有 PyMuPDF 整合 | 掃描 PDF 支援度 |
-| `PaddleOCR` | 中文 OCR | 中文辨識率高，可回傳座標 | 安裝複雜度 |
-| `Marker` | 全頁 AI 解析 | 自動處理公式與版面 | 執行速度 |
-| `Pix2Text` | 數學公式 OCR | 輸出 LaTeX | 需搭配版面偵測 |
 
 ---
 
@@ -123,7 +114,7 @@ requirements_pix2text.txt
 
 ### 虛擬環境建立指令（每個工具獨立執行）
 
-> ⚠️ **Python 版本注意：** paddlepaddle / PaddleOCR 需要 Python 3.11，其他工具使用預設 Python 3.14。
+> ⚠️ **Python 版本注意：** pymupdf4llm 以外的三個工具均需 Python 3.11，所有實驗已完成。
 
 ```bash
 # pymupdf4llm（Python 3.14）✅ 已完成
@@ -138,13 +129,13 @@ venv_paddleocr\Scripts\activate
 pip install -r requirements_paddleocr.txt
 python experiments/ocr_paddleocr.py
 
-# Marker（Python 3.11 專用）
+# Marker（Python 3.11 專用）✅ 已完成
 C:\Python311\python.exe -m venv venv_marker
 venv_marker\Scripts\activate
 pip install -r requirements_marker.txt
 python experiments/ocr_marker.py
 
-# Pix2Text（Python 3.11 專用）
+# Pix2Text（Python 3.11 專用）✅ 已完成
 C:\Python311\python.exe -m venv venv_pix2text
 venv_pix2text\Scripts\activate
 pip install -r requirements_pix2text.txt
@@ -475,8 +466,8 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 > 核心問題有二：（1）預設繁體中文辨識率不足，繁簡混淆明顯；（2）輸出純字串無座標，無法進行版面分析。
 >
 > **社群最推薦用於繁體中文掃描文件的工具為 PaddleOCR（PP-OCRv5）**，原因是：繁簡體單一模型、輸出含 bounding box 座標、中文準確率最高，且可直接銜接 `sort_blocks()` 邏輯。
-
----
+>
+> ⚠️ **注意（2026-03-29 更新）：** 本段社群研究以純文字 OCR 為評估基準。實際實驗後，因台灣數學考卷同時包含文字與數學公式，最終**選定 Marker** 作為主力工具（詳見「OCR 工具比較總結」）。PaddleOCR 的文字辨識能力確實優異，但無法輸出 LaTeX，不符合本專案需求。
 
 ---
 
@@ -503,22 +494,68 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 
 在將 Marker 移植至正式管線前，需確認：
 
-| 項目 | 說明 |
-|------|------|
-| **雙欄排序驗證** | Marker 內建 layout analysis 的閱讀順序是否與台灣考卷左欄 → 右欄一致，特別是有跨欄標題的情況 |
-| **ListGroup 遞迴提取** | 目前 result.json 只有 top-level block，題目文字藏在 `children` 裡，需要遞迴解析 |
-| **負號遺失問題** | 部分減號在 Marker 輸出中變成空白，出現頻率與影響範圍待確認 |
+| 項目 | 說明 | 預計處理時機 |
+|------|------|-------------|
+| **雙欄排序驗證** | Marker 內建 layout analysis 的閱讀順序是否與台灣考卷左欄 → 右欄一致，特別是有跨欄標題的情況 | 第二階段整合時 |
+| **ListGroup 遞迴提取** | 目前 result.json 只有 top-level block，題目文字藏在 `children` 裡，需要遞迴解析 | ✅ 已在 extractor.py 實作 |
+| **負號遺失問題** | 部分減號在 Marker 輸出中變成空白，出現頻率與影響範圍待確認 | 功能完整後再提升辨識精度 |
+
+### Marker 已知 OCR 限制（2026-03-30）
+
+整合 `src/extractor.py` 後，以 `sample.pdf` 驗證發現以下兩個 Marker 本身的辨識限制，**均非 `extractor.py` 的 bug**：
+
+| 問題 | 說明 | 根源 | 預計處理時機 |
+|------|------|------|-------------|
+| **選項文字遺漏** | 第 7 題 `(A)` 後應為「甲」，Marker OCR 只輸出 `(A)`；同題 `(B) ∠` 應為「(B) 乙」，辨識錯誤 | Marker surya OCR 在緊密版面區塊的辨識失準，原始 `block.html` 就已缺漏 | 預定功能基本實現後再提升辨識完整度 |
+| **簡單方程式無 LaTeX** | 第 9 題 `4x+3y=7`、`ax-by=2` 以純文字輸出，無 `<math>` 標籤 | Marker MFD（數學公式偵測）只標記有分數/根號等特殊排版結構的公式，線性方程式不在偵測範圍 | 預定功能基本實現後再提升辨識完整度 |
+
+> **驗證方式：** 直接存取 `rendered.children` 的 `block.children` 確認原始 `html`，確定 extractor.py 的 `_flatten_block()` 和 `_html_to_text()` 輸出正確，問題出在上游 Marker。
 
 ---
 
-## 下一步（第一階段 v2）
+## 第一階段結案（OCR 工具選定，2026-03-29）
 
 - [x] pymupdf4llm 實驗完成，結論：不適合
 - [x] PaddleOCR 實驗完成，文字層良好但公式不足
 - [x] Marker 實驗完成，繁體中文與 LaTeX 公式辨識優異
 - [x] Pix2Text 實驗完成，公式辨識品質低於 Marker
-- [x] **四工具比較完成，選定 Marker 為主力工具**
-- [ ] **⬅ 目前斷點：將 Marker 移植至 `src/extractor.py`**
-- [ ] 遞迴解析 Marker JSON 的 `children`，取得完整文字內容
-- [ ] 驗證 Marker 雙欄排序是否符合考卷閱讀順序
-- [ ] 更新 `visualizer.py` 以標註 Marker OCR 結果
+- [x] 四工具比較完成，**選定 Marker 為主力工具**
+
+---
+
+## 第二階段：Marker 整合與管線建構
+
+### 目標
+
+將 Marker 從 `experiments/` 的獨立腳本，整合進 `src/` 的正式管線，使 `main.py` 能接收掃描 PDF 並輸出完整結構化 JSON（含文字、LaTeX 公式、bbox）。
+
+### 待完成項目
+
+- [x] **`src/extractor.py` 重寫完成**（2026-03-30），Marker PdfConverter 管線正常運作
+- [x] 遞迴解析 `block.children` 已實作（`_flatten_block()`）
+- [x] `src/main.py` 更新，支援 `--figures` 參數截取 Figure 圖片
+- [x] 以 `sample.pdf` 驗證：2 頁 45 個區塊，繁體中文、LaTeX、Table 均正確輸出
+- [ ] **⬅ 目前斷點：驗證 Marker 雙欄閱讀順序是否符合台灣考卷左欄 → 右欄**
+- [ ] 實作圖片截取：以 Marker `Figure` block 的 bbox → PyMuPDF `page.get_pixmap(clip=)` 輸出 PNG
+- [ ] 建立題目與圖片的關聯邏輯（依 bbox 空間距離判斷圖屬於哪一題）
+- [ ] 更新 `visualizer.py`，改為標註 Marker OCR 的 block bbox 與閱讀序號
+- [ ] 確認 `main.py` 輸出格式與第二階段 JSON schema 一致
+
+### 圖片處理能力說明
+
+Marker 對圖片的支援分兩層：
+
+| 能力 | 狀態 | 說明 |
+|------|------|------|
+| **圖片位置偵測** | ✅ Marker 內建 | layout analysis 自動輸出 `Figure` block + bbox |
+| **圖片像素截取** | 需 PyMuPDF 配合 | 用 Marker 的 bbox 傳入 `page.get_pixmap(clip=bbox)` |
+| **圖形內容理解** | ❌ 本階段不處理 | 台灣考卷幾何圖、函數圖無法自動辨識，第二階段只做截圖與關聯 |
+
+**實作流程：**
+```
+Marker Figure block.bbox
+    → fitz.Rect(x0, y0, x1, y1)
+    → page.get_pixmap(matrix=fitz.Matrix(3,3), clip=rect)
+    → 輸出 figure_p{頁碼}_{序號}.png
+    → JSON 中該 block 記錄 image_path 欄位
+```

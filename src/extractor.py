@@ -1,38 +1,196 @@
 # src/extractor.py
+# 第二階段：以 Marker PdfConverter 取代舊有 PyMuPDF get_text 邏輯
+# 環境：venv_marker（Python 3.11.9）
+#
+# 資料流：
+#   PdfConverter(JSONRenderer) → rendered.children（頁）
+#       → page.children（blocks）
+#       → _flatten_block()（遞迴展開 ListGroup/ListItem）
+#       → sort_blocks()（雙欄排序，複用 utils.py）
+#       → structured JSON（含 block_type / content / bbox / image_path）
+
+import os
+import re
 import fitz
 from utils import sort_blocks
 
+
 class ExamExtractor:
-    def __init__(self, pdf_path):
+    def __init__(self, pdf_path, figure_output_dir=None):
         self.pdf_path = pdf_path
-        self.doc = fitz.open(pdf_path)
+        # Figure 截圖的輸出目錄；None 表示不截圖，只記錄 bbox
+        self.figure_output_dir = figure_output_dir
+        self._model_dict = None
+
+    def _get_model_dict(self):
+        """延遲載入 Marker 模型（避免 import 時就佔用記憶體）。"""
+        if self._model_dict is None:
+            from marker.models import create_model_dict
+            self._model_dict = create_model_dict()
+        return self._model_dict
 
     def extract_raw_data(self):
-        structured_data = []
-        
-        for page_index in range(len(self.doc)):
-            page = self.doc[page_index]
-            mid_line = page.rect.width / 2
-            
-            # 獲取原始區塊
-            raw_blocks = page.get_text("blocks")
-            
-            # 使用 utils 的排序邏輯
-            sorted_blocks = sort_blocks(raw_blocks, mid_line)
-            
-            page_content = {
-                "page": page_index + 1,
-                "blocks": []
-            }
+        from marker.converters.pdf import PdfConverter
 
-            for b in sorted_blocks:
-                # 只有 block_type 為 0 (文字) 才加入，並過濾掉空白
-                if b[6] == 0 and b[4].strip():
-                    page_content["blocks"].append({
-                        "text": b[4].strip(),
-                        "bbox": b[:4]  # 儲存座標 (x0, y0, x1, y1) 供後續圖片關聯使用
-                    })
-            
-            structured_data.append(page_content)
-            
+        model_dict = self._get_model_dict()
+        converter = PdfConverter(
+            artifact_dict=model_dict,
+            renderer="marker.renderers.json.JSONRenderer"
+        )
+        rendered = converter(self.pdf_path)
+
+        # 開啟 fitz doc 供 Figure 截圖使用
+        doc = fitz.open(self.pdf_path)
+        if self.figure_output_dir:
+            os.makedirs(self.figure_output_dir, exist_ok=True)
+
+        structured_data = []
+
+        for page_data in rendered.children:
+            page_index = len(structured_data)
+            page = doc[page_index]
+            mid_line = page.rect.width / 2
+
+            # 遞迴展開所有 block，過濾 PageHeader/PageFooter
+            flat_blocks = []
+            for block in page_data.children:
+                flat_blocks.extend(self._flatten_block(block))
+
+            # 截取 Figure 圖片（若有設定 figure_output_dir）
+            if self.figure_output_dir:
+                self._extract_figures(flat_blocks, page, page_index)
+
+            # 轉為 sort_blocks() 相容的 tuple：
+            # (x0, y0, x1, y1, block_dict, index, 0)
+            sort_input = [
+                (b["bbox"][0], b["bbox"][1], b["bbox"][2], b["bbox"][3], b, i, 0)
+                for i, b in enumerate(flat_blocks)
+            ]
+            sorted_tuples = sort_blocks(sort_input, mid_line)
+
+            structured_data.append({
+                "page": page_index + 1,
+                "blocks": [t[4] for t in sorted_tuples]
+            })
+
+        doc.close()
         return structured_data
+
+    # ------------------------------------------------------------------ #
+    #  Block 解析                                                          #
+    # ------------------------------------------------------------------ #
+
+    def _flatten_block(self, block):
+        """
+        遞迴解析 Marker block，展開巢狀結構，回傳 block dict 的 list。
+
+        策略：
+        - ListGroup → 遞迴展開 children（每個 child 是 ListItem）
+        - ListItem  → 直接提取（html 已包含巢狀答案選項）
+        - Equation  → 提取 <math> 內的 LaTeX
+        - Figure    → 記錄 bbox，image_path 待截圖填入
+        - PageHeader / PageFooter → 略過
+        - 其他（Text, SectionHeader, Table, Form）→ 提取純文字
+        """
+        block_type = block.block_type
+        bbox = list(block.bbox)
+        html = block.html or ""
+
+        if block_type in ("PageHeader", "PageFooter"):
+            return []
+
+        if block_type == "ListGroup":
+            result = []
+            if block.children:
+                for child in block.children:
+                    result.extend(self._flatten_block(child))
+            return result
+
+        if block_type == "Figure":
+            return [{
+                "block_type": "Figure",
+                "bbox": bbox,
+                "content": None,
+                "image_path": None
+            }]
+
+        if block_type == "Equation":
+            latex = self._extract_latex(html)
+            return [{
+                "block_type": "Equation",
+                "bbox": bbox,
+                "content": latex,
+                "image_path": None
+            }]
+
+        # ListItem, Text, SectionHeader, Table, Form …
+        text = self._html_to_text(html)
+        if not text.strip():
+            return []
+        return [{
+            "block_type": block_type,
+            "bbox": bbox,
+            "content": text.strip(),
+            "image_path": None
+        }]
+
+    # ------------------------------------------------------------------ #
+    #  HTML / LaTeX 工具                                                   #
+    # ------------------------------------------------------------------ #
+
+    def _extract_latex(self, html):
+        """從 Equation block 的 html 取出 <math> 內容。"""
+        match = re.search(r'<math[^>]*>(.*?)</math>', html, re.DOTALL)
+        if match:
+            return match.group(1).strip()
+        return html.strip()
+
+    def _html_to_text(self, html):
+        """
+        將含有 inline LaTeX 的 HTML 轉為可讀純文字：
+        - <math display="inline">...</math> → $...$
+        - <math ...>...</math>              → $$...$$
+        - 其他 HTML 標籤移除
+        - HTML 實體反轉義
+        """
+        text = re.sub(
+            r'<math display="inline">(.*?)</math>',
+            lambda m: f'${m.group(1).strip()}$',
+            html, flags=re.DOTALL
+        )
+        text = re.sub(
+            r'<math[^>]*>(.*?)</math>',
+            lambda m: f'$${m.group(1).strip()}$$',
+            text, flags=re.DOTALL
+        )
+        text = re.sub(r'<[^>]+>', '', text)
+        text = (text
+                .replace('&lt;', '<')
+                .replace('&gt;', '>')
+                .replace('&amp;', '&')
+                .replace('&nbsp;', ' '))
+        return text
+
+    # ------------------------------------------------------------------ #
+    #  Figure 截圖                                                         #
+    # ------------------------------------------------------------------ #
+
+    def _extract_figures(self, flat_blocks, page, page_index):
+        """
+        對頁面內所有 Figure block 截取高解析度 PNG。
+        截圖路徑寫回 block['image_path']。
+        """
+        fig_counter = 0
+        mat = fitz.Matrix(3, 3)  # 3x 倍率，確保清晰度
+
+        for block in flat_blocks:
+            if block["block_type"] != "Figure":
+                continue
+            x0, y0, x1, y1 = block["bbox"]
+            clip = fitz.Rect(x0, y0, x1, y1)
+            pix = page.get_pixmap(matrix=mat, clip=clip)
+            filename = f"figure_p{page_index + 1}_{fig_counter}.png"
+            out_path = os.path.join(self.figure_output_dir, filename)
+            pix.save(out_path)
+            block["image_path"] = out_path
+            fig_counter += 1

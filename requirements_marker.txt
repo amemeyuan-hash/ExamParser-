@@ -1,3 +1,4 @@
 # Python 3.11 專用（surya-ocr 與 Python 3.14 不相容）
 # 建立環境：C:\Python311\python.exe -m venv venv_marker
 marker-pdf==1.10.2
+pymupdf>=1.27.0 --only-binary=:all:

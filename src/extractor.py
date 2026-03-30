@@ -56,21 +56,23 @@ class ExamExtractor:
             for block in page_data.children:
                 flat_blocks.extend(self._flatten_block(block))
 
-            # 截取 Figure 圖片（若有設定 figure_output_dir）
-            if self.figure_output_dir:
-                self._extract_figures(flat_blocks, page, page_index)
-
-            # 轉為 sort_blocks() 相容的 tuple：
-            # (x0, y0, x1, y1, block_dict, index, 0)
+            # 轉為 sort_blocks() 相容的 tuple，排序後取出 block dict
             sort_input = [
                 (b["bbox"][0], b["bbox"][1], b["bbox"][2], b["bbox"][3], b, i, 0)
                 for i, b in enumerate(flat_blocks)
             ]
-            sorted_tuples = sort_blocks(sort_input, mid_line)
+            sorted_blocks = [t[4] for t in sort_blocks(sort_input, mid_line)]
+
+            # 截取 Figure 圖片（需在排序後執行，使 fig counter 符合閱讀順序）
+            if self.figure_output_dir:
+                self._extract_figures(sorted_blocks, page, page_index)
+
+            # 建立圖片與題目的關聯
+            self._associate_figures(sorted_blocks)
 
             structured_data.append({
                 "page": page_index + 1,
-                "blocks": [t[4] for t in sorted_tuples]
+                "blocks": sorted_blocks
             })
 
         doc.close()
@@ -174,6 +176,49 @@ class ExamExtractor:
     # ------------------------------------------------------------------ #
     #  Figure 截圖                                                         #
     # ------------------------------------------------------------------ #
+
+    def _associate_figures(self, blocks):
+        """
+        在排序後的 block list 中，為每個 Figure 找到最近的題目 block。
+
+        策略：
+        - 取排序後緊鄰的「前一個」非 Figure block
+        - 若該 block 是結構性 block（SectionHeader / Table / Form），
+          改取「後一個」非 Figure block
+        - 結果寫入 Figure block 的 related_block_index / related_content
+        """
+        STRUCTURAL = {"SectionHeader", "Table", "Form"}
+
+        for i, block in enumerate(blocks):
+            if block["block_type"] != "Figure":
+                continue
+
+            # 往前找
+            prev_idx, prev_block = None, None
+            for j in range(i - 1, -1, -1):
+                if blocks[j]["block_type"] != "Figure":
+                    prev_idx, prev_block = j, blocks[j]
+                    break
+
+            # 往後找
+            next_idx, next_block = None, None
+            for j in range(i + 1, len(blocks)):
+                if blocks[j]["block_type"] != "Figure":
+                    next_idx, next_block = j, blocks[j]
+                    break
+
+            # 選擇：前一個是結構性 block 則優先取後一個
+            if prev_block and prev_block["block_type"] not in STRUCTURAL:
+                chosen_idx, chosen = prev_idx, prev_block
+            elif next_block:
+                chosen_idx, chosen = next_idx, next_block
+            elif prev_block:
+                chosen_idx, chosen = prev_idx, prev_block
+            else:
+                continue
+
+            block["related_block_index"] = chosen_idx
+            block["related_content"] = (chosen.get("content") or "")[:60]
 
     def _extract_figures(self, flat_blocks, page, page_index):
         """

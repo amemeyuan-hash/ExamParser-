@@ -113,3 +113,103 @@ OUT_PATH = "data/output/debug_visualization.pdf"
         visualize_layout(IN_PATH, OUT_PATH)
     else:
         print(f"錯誤：找不到輸入檔案 {IN_PATH}")
+
+
+Gemini - 有關 skill 
+針對您目前的專案進度（已完成 Marker 整合並能正確輸出 JSON），為了提升 Claude 的開發效率並極致化節省 Context 空間，我建議在 `CLAUDE.md` 中安裝以下 **「運作協議 (Operational Skills)」**。
+
+這些規則不是傳統意義上的軟體安裝，而是**邏輯腳本**，能讓 AI 減少廢話、精準定位程式碼，並在 Token 有限的情況下保持高度技術一致性。
+
+---
+
+### 🚀 建議安裝的 3 個核心 SKILLS
+
+#### 1. [Skill: Diff-Only Logic] — 程式碼增量更新協議
+* **目的：** 避免 AI 每次修改都噴出數百行的完整檔案，節省 Token 消耗並防止輸出中斷。
+* **指令觸發：** `僅輸出修改部分` 或 `Using Diff-Only`。
+* **規則：** AI 僅輸出受影響的函式或類別，並用註解標註上下文（例如 `# ... existing code ...`）。
+
+#### 2. [Skill: Marker-Aware Flattening] — Marker 結構感知協議
+* **目的：** 確保 AI 永遠記得 Marker 的 `ListItem` 隱藏在 `children` 深度遞迴中，不需要你每次提醒。
+* **規則：** 處理 `extractor.py` 邏輯時，強制預設「數據是巢狀的」，必須檢查 `_flatten_block()` 的調用。
+
+#### 3. [Skill: BBox Spatial Logic] — 座標與排序邏輯協議
+* **目的：** 讓 AI 自動關聯 `utils.py` 的雙欄算法與 Marker 的輸出座標。
+* **規則：** 任何涉及「順序」或「圖形」的修改，必須參照 `sort_blocks()` 的 Y 座標分節邏輯。
+
+---
+
+### 📝 優化後的 `CLAUDE.md` 文本 (極簡版)
+
+請將此內容覆蓋或更新至您的 `CLAUDE.md`。這份文本經過 **Token 壓縮優化**，將繁瑣的散文改為「指令式」結構：
+
+```markdown
+### 🎯 專案上下文：ExamParser (Phase 2)
+**目標：** 台灣數學掃描考卷解析。
+**核心：** Python 3.11.9 + Marker OCR (產出 LaTeX/bbox)。
+**當前斷點：** 已完成 Marker 整合，正進入「圖片截取與題目綁定」邏輯。
+
+---
+
+### 🛠️ 執行規則 (Strict Protocols)
+
+1. **[Pre-flight]** 修改代碼前必讀 `CODEBASE_GUIDE.md`；結束後詢問是否更新導覽。
+2. **[Search-First]** 遇 API 疑義優先調用聯網 Agent，不盲目猜測。
+3. **[Stateless]** AI 不得依賴短期記憶，必須透過讀取 `src/` 現有代碼來確認函式介面 (如 `_flatten_block`)。
+4. **[Token-Save]** 預設開啟「增量輸出」：僅輸出修改之函式塊，其餘以 `# ...` 略過。
+
+---
+
+### 🧠 技術規格記憶 (Technical Hard-Coded)
+
+- **數據結構：** Marker 輸出為巢狀 JSON，題目文字必位於 `children` 內，須遞迴提取。
+- **排版邏輯：** 雙欄排序依據 `utils.py` 的 Y 座標分節點 (Sectioning)。
+- **座標系：** 統一使用 PDF 標準座標；Marker bbox 需與 PyMuPDF 的 `clip=Rect` 直接對接。
+- **圖片命名：** `figure_p{page}_{index}.png`。
+
+---
+
+### 🚩 階段目標
+- **(Next)**: 實作 `_extract_figures()` 及 bbox 空間距離計算（圖屬哪一題）。
+- **(Future)**: LaTeX 轉 MathML/Word。
+```
+
+---
+
+### 為什麼這樣改能節省 Token？
+
+1.  **結構化關鍵字：** 將原本 `CLAUDE.md` 中「請在執行程式編寫時...」這種長難句改為 `[Pre-flight]` 這種標籤式規則，AI 處理起來更快且佔用更少注意力。
+2.  **移除死碼與重複：** 刪除了關於「掃描檔無法讀取」的舊歷史描述，直接將其轉化為「技術規格記憶」，讓 AI 直接從「正確的現狀」開始思考。
+3.  **強制「增量輸出」：** 這是節省 Token 最有感的部分，能防止 AI 重複噴出你已經寫好的 `main.py` 或 `utils.py` 全文。
+
+**目前您的專案已選定 Marker 作為主力。若您更新完 `CLAUDE.md`，我們是否要開始實作「圖片與題目空間關聯」的算法邏輯？我可以幫您設計如何計算 bbox 距離來精準綁定圖片。**
+
+Claude-對上面的回覆
+讀完了，分項給你我的看法：
+
+Skill 1：Diff-Only Logic（增量輸出）
+
+這個對你的專案實際效益有限。Claude Code 的 Edit 工具本來就只發送 diff，不會重新輸出整個檔案。Gemini 建議的情境比較適合純對話式 AI（ChatGPT/Gemini 本身），在工具型 CLI 環境下這個問題已經被工具層解決了。
+
+Skill 2：Marker-Aware Flattening
+
+這個描述的是專案知識，而不是一個「技能」。CLAUDE.md 的技術斷點記憶已經做到這件事。真正有效的做法是我在每次對話開始時讀 extractor.py，而不是依賴規則文字提醒，因為程式碼本身比任何描述都準確。
+
+Skill 3：BBox Spatial Logic
+
+同上，屬於專案知識，不是可執行的 Skill。目前 CLAUDE.md 規則四已涵蓋這個意圖。
+
+關於極簡版 CLAUDE.md 的建議
+
+Gemini 的出發點是「節省 token」，這在純對話 AI 的 context window 限制下確實重要。但你的專案使用 Claude Code，它有：
+
+記憶系統（跨對話持久）
+工具（每次精確讀取當前程式碼）
+對話壓縮機制
+所以「壓縮 CLAUDE.md 以節省 token」的優先度比較低，反而刪掉的歷史脈絡（如已知限制、決策原因）對我理解專案背景是有用的。
+
+真正值得採納的部分
+
+Gemini 建議的 [Stateless] 規則有一定道理：強制我讀程式碼而非依賴記憶。這和你剛才新增的驗證協議（規則五）方向一致，算是同一個精神的不同表述。如果你覺得現有規則還不夠明確，可以把這個意思加進去，但我認為目前的規則五已經足夠覆蓋。
+
+我的建議：CLAUDE.md 維持現狀，不需要改動。 Gemini 的建議是針對不同工具情境設計的，套到 Claude Code 上反而可能失去已有的有效資訊。

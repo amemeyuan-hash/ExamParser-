@@ -496,7 +496,7 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 
 | 項目 | 說明 | 預計處理時機 |
 |------|------|-------------|
-| **雙欄排序驗證** | Marker 內建 layout analysis 的閱讀順序是否與台灣考卷左欄 → 右欄一致，特別是有跨欄標題的情況 | 第二階段整合時 |
+| **雙欄排序驗證** | Marker 內建 layout analysis 的閱讀順序是否與台灣考卷左欄 → 右欄一致，特別是有跨欄標題的情況 | ✅ 驗證完成，`sort_blocks()` 與 Marker bbox 完全相容 |
 | **ListGroup 遞迴提取** | 目前 result.json 只有 top-level block，題目文字藏在 `children` 裡，需要遞迴解析 | ✅ 已在 extractor.py 實作 |
 | **負號遺失問題** | 部分減號在 Marker 輸出中變成空白，出現頻率與影響範圍待確認 | 功能完整後再提升辨識精度 |
 
@@ -510,6 +510,12 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 | **簡單方程式無 LaTeX** | 第 9 題 `4x+3y=7`、`ax-by=2` 以純文字輸出，無 `<math>` 標籤 | Marker MFD（數學公式偵測）只標記有分數/根號等特殊排版結構的公式，線性方程式不在偵測範圍 | 預定功能基本實現後再提升辨識完整度 |
 
 > **驗證方式：** 直接存取 `rendered.children` 的 `block.children` 確認原始 `html`，確定 extractor.py 的 `_flatten_block()` 和 `_html_to_text()` 輸出正確，問題出在上游 Marker。
+
+### extractor.py 已知限制（2026-03-30）
+
+| 問題 | 說明 | 影響 | 預計處理時機 |
+|------|------|------|-------------|
+| **Table 純文字數字歧義** | `_html_to_text()` 把 `<table><tr><td>` 結構完全剝除，所有儲存格內容直接相連，無任何分隔符。當儲存格值為多位數（如 `14`）時，與連續單位數（`1`, `4`）無法區分。例：第7題表格的 `y` 列值為 `6114`，實際應為 `6, 1, 14`，但無法由純文字推斷。 | Word 輸出表格時可能錯誤還原欄位數值 | **第三階段 Word 輸出前**：改為對 Table block 保留 HTML 結構，或在 `_html_to_text()` 的 `</td>` 前插入 `\t` 分隔符 |
 
 ---
 
@@ -535,10 +541,9 @@ crop_pix = page.get_pixmap(matrix=mat, clip=clip_rect)
 - [x] 遞迴解析 `block.children` 已實作（`_flatten_block()`）
 - [x] `src/main.py` 更新，支援 `--figures` 參數截取 Figure 圖片
 - [x] 以 `sample.pdf` 驗證：2 頁 45 個區塊，繁體中文、LaTeX、Table 均正確輸出
-- [ ] **⬅ 目前斷點：驗證 Marker 雙欄閱讀順序是否符合台灣考卷左欄 → 右欄**
-- [ ] 實作圖片截取：以 Marker `Figure` block 的 bbox → PyMuPDF `page.get_pixmap(clip=)` 輸出 PNG
-- [ ] 建立題目與圖片的關聯邏輯（依 bbox 空間距離判斷圖屬於哪一題）
-- [ ] 更新 `visualizer.py`，改為標註 Marker OCR 的 block bbox 與閱讀序號
+- [x] **雙欄排序驗證完成**（2026-03-30）：`sort_blocks()` 在 Marker bbox 上運作正常，左欄 → 右欄順序完全正確
+- [x] **圖片截取與題目關聯邏輯實作完成**（2026-03-30）：`_extract_figures()` + `_associate_figures()` 正確運作
+- [ ] **⬅ 目前斷點：更新 `visualizer.py`，改為標註 Marker OCR 的 block bbox 與閱讀序號**
 - [ ] 確認 `main.py` 輸出格式與第二階段 JSON schema 一致
 
 ### 圖片處理能力說明
@@ -559,3 +564,26 @@ Marker Figure block.bbox
     → 輸出 figure_p{頁碼}_{序號}.png
     → JSON 中該 block 記錄 image_path 欄位
 ```
+
+### 圖片截取與題目關聯驗證（2026-03-30）
+
+**執行方式：**
+```bash
+venv_marker\Scripts\activate
+python src/main.py --input data/input/sample.pdf --figures
+```
+
+**驗證結果：** 3 張 PNG 截圖，全部正確關聯：
+
+| 檔案 | 關聯題目 |
+|------|---------|
+| `figure_p1_0.png` | 第 1 題「下圖是一個數學遊戲」（數學遊戲流程圖，畫質清晰） |
+| `figure_p1_1.png` | 第 5 題「有一條繩子...如下圖」 |
+| `figure_p2_0.png` | 計算題第 1 題「右圖為魔法學院園遊會...宣傳單」（食品宣傳單，畫質清晰） |
+
+**關聯策略（`_associate_figures()`）：**
+- 取排序後緊鄰的「前一個」非 Figure block
+- 若前一個是結構性 block（`SectionHeader` / `Table` / `Form`），改取「後一個」非 Figure block
+- 適用情境：Page 2 的 Figure 出現在 `SectionHeader "三、計算題"` 之後，正確跳過並關聯至下方計算題第 1 題
+
+**截圖時機修正：** `_extract_figures()` 須在 `sort_blocks()` **之後**執行，確保 `figure_p{page}_{index}.png` 的序號與閱讀順序一致。

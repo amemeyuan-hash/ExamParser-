@@ -99,7 +99,8 @@ python src/main.py --input data/input/sample.pdf
 - `_get_model_dict()`：延遲載入 Marker 模型，避免 import 時佔用記憶體
 - `_flatten_block(block)`：遞迴展開 `ListGroup → ListItem`，過濾 PageHeader/PageFooter
 - `_html_to_text(html)`：inline `<math>` 轉為 `$...$`，block `<math>` 轉為 `$$...$$`
-- `_extract_figures()`：以 Marker `Figure` bbox 呼叫 `page.get_pixmap(clip=)` 截圖
+- `_extract_figures()`：以 Marker `Figure` bbox 呼叫 `page.get_pixmap(clip=)` 截圖（排序後執行，確保序號對應閱讀順序）
+- `_associate_figures()`：為每個 Figure 找最近題目；前一個為結構性 block 則改取後一個
 
 **輸出格式（每一頁）：**
 
@@ -127,6 +128,9 @@ python src/main.py --input data/input/sample.pdf
 - 緊密版面區塊的選項文字偶有遺漏（如 `(A)` 後的中文字）
 - 無特殊排版結構的線性方程式（`4x+3y=7`）不會加 `<math>` 標籤
 - 預定功能基本實現後再提升辨識完整度
+
+**⚠️ 已知 extractor.py 限制（待第三階段處理）：**
+- `_html_to_text()` 把 `<table><tr><td>` 結構完全剝除，數字直接相連（如 `甲乙丙綠茶432紅茶314`）。當某格為多位數時（如 `14`），無法與連續單位數（`1`, `4`）區分，造成歧義。**第三階段 Word 輸出前須改為保留 HTML 結構或在 `<td>` 間插入分隔符。**
 
 ---
 
@@ -232,8 +236,9 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 | ---------------- | ------------------------------------------ | ---------------------- |
 | 無法讀取掃描文字 | ✅ 已解決（第二階段）                       | Marker PdfConverter OCR 管線 |
 | 數學公式變成亂碼 | ✅ 已解決（第二階段）                       | Marker 輸出標準 LaTeX  |
-| 圖片尚未提取     | ⏳ 第二階段進行中                           | Marker 偵測 Figure bbox → PyMuPDF `get_pixmap(clip=)` 截圖 |
-| 文字與圖片未關聯 | ⏳ 第二階段進行中                           | 依 bbox 空間距離，判斷圖片屬於哪一題 |
+| 圖片尚未提取     | ✅ 已解決（第二階段）                       | Marker 偵測 Figure bbox → PyMuPDF `get_pixmap(clip=)` 截圖 |
+| 文字與圖片未關聯 | ✅ 已解決（第二階段）                       | `_associate_figures()`：前一個非 Figure block；若為結構性 block 則取後一個 |
+| Table 純文字數字歧義 | ⚠️ 已知問題，待第三階段處理            | `_html_to_text()` 改為保留 HTML 或插入 `<td>` 分隔符 |
 | 無法輸出 Word    | ⏳ 待處理                                  | 第三階段               |
 
 ---

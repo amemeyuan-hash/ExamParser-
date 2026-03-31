@@ -41,9 +41,9 @@
 | 檔案 | 問題描述 | 判斷根源 | 處理方式 |
 |------|---------|---------|---------|
 | sample2(HA114).pdf / sample4(M).pdf | 選擇題全部合併為 1 個 `Form` block（bbox 涵蓋整頁），無法逐題提取；兩份題目內容相同，為同一考卷不同版本 | 版面在選擇題區塊外加框線，Marker layout analysis 將整個有框區域判斷為單一 Form | Marker 上游問題，extractor.py 層無法修正；記錄為已知版面相容性限制（有外框考卷） |
-| sample3(KA114).pdf | P1 第7題促銷海報、P2 計算題第3題體重示意圖，兩張圖在 JSON 提取階段即缺失（Marker 未輸出 Figure block）| Marker Figure 偵測漏判；題目文字明確引用（「如上圖」、「如右圖」），屬有實質內容的圖形，嚴重程度高於小線稿圖 | ⬅ **待討論修正方向**（下一步斷點） |
-| sample5(NA114figure).pdf | 各題「如右圖」的小型幾何示意圖全部未被偵測為 `Figure`（Figure 數 = 0）| Marker MFD 針對大型獨立圖形設計，小型幾何示意圖（寬高約 80–120pt）低於偵測門檻 | ⬅ **待討論修正方向**（下一步斷點） |
-| 批次測試腳本 | sample2 批次結果為 73 blocks，重跑為 18 blocks，資料不一致 | `subprocess` 各子程序共用同一 `extracted_data.json`，前一份結果若未被覆蓋即讀到殘留資料 | 批次測試腳本需為每份樣本指定獨立輸出路徑（`--output`），避免共用 JSON 造成讀取競爭 |
+| sample3(KA114).pdf | P1 第7題促銷海報、P2 計算題第3題體重示意圖，兩張圖在 JSON 提取階段即缺失（Marker 未輸出 Figure block）| Marker Figure 偵測漏判；題目文字明確引用（「如上圖」、「如右圖」），屬有實質內容的圖形，嚴重程度高於小線稿圖 | PyMuPDF 後處理補救已嘗試，對掃描 PDF 無效（見 STRATEGY_NOTES.md） |
+| sample5(NA114figure).pdf | 各題「如右圖」的小型幾何示意圖全部未被偵測為 `Figure`（Figure 數 = 0）| Marker MFD 針對大型獨立圖形設計，小型幾何示意圖（寬高約 80–120pt）低於偵測門檻 | PyMuPDF 後處理補救已嘗試，對掃描 PDF 無效（見 STRATEGY_NOTES.md） |
+| 批次測試腳本 | sample2 批次結果為 73 blocks，重跑為 18 blocks，資料不一致 | `subprocess` 各子程序共用同一 `extracted_data.json`，前一份結果若未被覆蓋即讀到殘留資料 | 已透過 `--run-dir` 參數為每份樣本指定獨立輸出目錄（`data/output/runs/YYYYMMDD_NN/<sample>/`） |
 
 ### 場次結論
 
@@ -57,13 +57,7 @@
 | 🟡 中 | 有實質內容的圖形（海報、示意圖）未被偵測為 `Figure` | sample3（KA114）P1 第7題、P2 計算題第3題 |
 | 🟡 中 | 小型幾何線稿圖（寬高 < ~120pt）未被偵測為 `Figure` | sample5（NA114 figure 版本）全頁 |
 
-**⬅ 下一步斷點（2026-03-31）：討論並評估圖形偵測缺失的修正方向。**
-
-**visualizer 輸出清單：**
-- `data/output/sample2(HA114).pdf_viz.pdf`
-- `data/output/sample3(KA114).pdf_viz.pdf`
-- `data/output/sample4(M).pdf_viz.pdf`
-- `data/output/sample5(NA114figure).pdf_viz.pdf`
+**測試資料存放：** `data/output/runs/20260331_01/<樣本名>/`
 
 ---
 

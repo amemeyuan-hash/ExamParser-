@@ -104,26 +104,40 @@ if __name__ == "__main__":
     parser.add_argument(
         "--input",
         default=os.path.join(BASE_DIR, "data", "input", "sample.pdf"),
-        help="PDF 原始檔路徑（預設：data/input/sample.pdf）"
+        help="PDF 原始檔路徑"
     )
     parser.add_argument(
-        "--json",
-        default=os.path.join(BASE_DIR, "data", "output", "extracted_data.json"),
-        help="extracted_data.json 路徑（預設：data/output/extracted_data.json）"
+        "--run-dir", default=None,
+        help="測試場次根目錄（e.g. data/output/runs/20260331_01）。"
+             "指定後自動讀取 <run-dir>/<pdf檔名>/extracted_data.json，"
+             "並輸出至 <run-dir>/<pdf檔名>/viz.pdf。"
     )
     parser.add_argument(
-        "--output",
-        default=os.path.join(BASE_DIR, "data", "output", "debug_visualization.pdf"),
-        help="標註後 PDF 輸出路徑（預設：data/output/debug_visualization.pdf）"
+        "--json", default=None,
+        help="extracted_data.json 路徑（未指定 --run-dir 時使用）"
+    )
+    parser.add_argument(
+        "--output", default=None,
+        help="標註後 PDF 輸出路徑（未指定 --run-dir 時使用）"
     )
     args = parser.parse_args()
 
-    os.makedirs(os.path.dirname(args.output), exist_ok=True)
+    pdf_stem = os.path.splitext(os.path.basename(args.input))[0]
+
+    if args.run_dir:
+        sample_dir = os.path.join(args.run_dir, pdf_stem)
+        json_path  = os.path.join(sample_dir, "extracted_data.json")
+        out_path   = os.path.join(sample_dir, "viz.pdf")
+    else:
+        json_path = args.json or os.path.join(BASE_DIR, "data", "output", "extracted_data.json")
+        out_path  = args.output or os.path.join(BASE_DIR, "data", "output", "debug_visualization.pdf")
+
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     if not os.path.exists(args.input):
         print(f"錯誤：找不到 PDF：{args.input}")
-    elif not os.path.exists(args.json):
-        print(f"錯誤：找不到 JSON：{args.json}")
+    elif not os.path.exists(json_path):
+        print(f"錯誤：找不到 JSON：{json_path}")
         print("請先執行：python src/main.py --input <pdf路徑>")
     else:
-        visualize_layout(args.input, args.json, args.output)
+        visualize_layout(args.input, json_path, out_path)

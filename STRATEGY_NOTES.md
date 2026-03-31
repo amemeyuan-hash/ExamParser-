@@ -22,6 +22,40 @@
 
 ---
 
+## 一補、`get_images()` 路線實測結論（2026-03-31）
+
+**問題：** `page.get_images()` 在掃描 PDF 上取到的是整頁掃描底圖（bbox = 整頁大小），而非題目插圖。原因：掃描考卷的整頁內容本來就是一張點陣圖，Marker 偵測到的 Figure 是 Surya layout model 在這張大圖上劃出的子區域，不是獨立 image object。
+
+**修正：** 加入 `MAX_PAGE_RATIO = 0.8` 過濾，排除面積超過頁面 80% 的圖片。過濾後 `get_images()` 對掃描 PDF 補建結果為 0，符合預期。
+
+**結論：** `get_images()` 補建路線僅對數位原生 PDF（圖片是真正嵌入的 image object）有效，對掃描 PDF 無效。本專案主要目標為掃描考卷，此路線效益極低。
+
+**下一個可行路線：** `page.get_drawings()` 找向量繪圖外框，或接受 Marker 目前的偵測結果並記錄為已知限制。
+
+## 一補2、`get_drawings()` 路線實測結論（2026-03-31）
+
+**問題：** `page.get_drawings()` 在掃描 PDF 上回傳空列表（0 條路徑）。原因與 `get_images()` 相同：掃描 PDF 的所有內容（含框線）都是掃描進點陣圖的像素，PDF 本身沒有任何向量路徑。
+
+**實測數據：**
+- sample3（KA114）：images=1（全頁底圖）、drawings=0
+- sample5（NA114figure）：images=1（全頁底圖）、drawings=0
+
+**根本限制確認：**
+
+| 方法 | 數位原生 PDF | 掃描 PDF |
+|------|------------|---------|
+| `get_images()` | ✅ 可取出嵌入圖片 | ❌ 只有全頁底圖 |
+| `get_drawings()` | ✅ 可取出向量路徑 | ❌ 無向量路徑 |
+| Surya layout model | ✅ | 🟡 部分偵測，有漏判 |
+
+**結論：** 對掃描 PDF，PyMuPDF 後處理補救兩條路線均無效。圖形偵測的精度完全取決於 Marker/Surya 的 layout model 表現。
+
+**下一個可評估的路線：**
+1. 接受目前 Marker 偵測能力作為已知限制，進入 Word 輸出階段
+2. 改用 Surya 的 layout 模型直接對掃描頁面圖做二次偵測（需要研究 Surya API）
+
+---
+
 ## 二、版型模板過濾策略（待評估，2026-03-31）
 
 ### 核心假設

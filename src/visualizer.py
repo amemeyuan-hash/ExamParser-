@@ -64,6 +64,15 @@ def visualize_layout(input_pdf, json_path, output_pdf):
             color  = BLOCK_COLORS.get(btype, DEFAULT_COLOR)
             abbrev = TYPE_ABBREV.get(btype, btype)
 
+            # pymupdf 補建的 Figure：依來源顯示不同顏色
+            src = block.get("source")
+            if src == "pymupdf_img":
+                color  = (1, 0.3, 0.7)   # 粉紅：嵌入點陣圖補建
+                abbrev = "FIG(img)"
+            elif src == "pymupdf_draw":
+                color  = (0.4, 0.8, 0.0)  # 黃綠：向量繪圖框補建
+                abbrev = "FIG(draw)"
+
             # 色框
             page.draw_rect(rect, color=color, width=1.5)
 
@@ -85,13 +94,15 @@ def visualize_layout(input_pdf, json_path, output_pdf):
 def _print_legend():
     print("\n色碼說明：")
     labels = [
-        ("LI  ListItem",      "紅"),
-        ("SH  SectionHeader", "綠"),
-        ("FIG Figure",        "橙"),
-        ("TBL Table",         "藍"),
-        ("EQ  Equation",      "紫"),
-        ("TXT Text",          "棕"),
-        ("FORM Form",         "灰"),
+        ("LI  ListItem",       "紅"),
+        ("SH  SectionHeader",  "綠"),
+        ("FIG Figure",         "橙（Marker 原生偵測）"),
+        ("FIG(img) Figure",    "粉紅（PyMuPDF get_images 補建）"),
+        ("FIG(draw) Figure",   "黃綠（PyMuPDF get_drawings 補建）"),
+        ("TBL Table",          "藍"),
+        ("EQ  Equation",       "紫"),
+        ("TXT Text",           "棕"),
+        ("FORM Form",          "灰"),
     ]
     for abbrev, color in labels:
         print(f"  {abbrev:<22} {color}")

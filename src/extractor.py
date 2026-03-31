@@ -58,6 +58,9 @@ class ExamExtractor:
             for block in page_data.children:
                 flat_blocks.extend(self._flatten_block(block))
 
+            # 補充 Marker 未偵測到的嵌入圖片
+            flat_blocks.extend(self._supplement_figures(flat_blocks, page))
+
             # 轉為 sort_blocks() 相容的 tuple，排序後取出 block dict
             sort_input = [
                 (b["bbox"][0], b["bbox"][1], b["bbox"][2], b["bbox"][3], b, i, 0)
@@ -221,6 +224,99 @@ class ExamExtractor:
 
             block["related_block_index"] = chosen_idx
             block["related_content"] = (chosen.get("content") or "")[:60]
+
+    def _supplement_figures(self, flat_blocks, page):
+        """
+        補充 Marker 未偵測到的圖形區域，分兩個來源：
+
+        [pymupdf_img] page.get_images()
+          - 取頁面所有嵌入點陣圖的 bbox
+          - 對數位原生 PDF 有效；掃描 PDF 整頁是底圖，會被 MAX_PAGE_RATIO 過濾
+          - 過濾：寬高 >= MIN_SIZE，面積 < 頁面 80%，未被現有 Figure 覆蓋
+
+        [pymupdf_draw] page.get_drawings()
+          - 取頁面所有向量繪圖路徑，計算每個 path 的外接矩形
+          - 針對「有外框線的圖形區域」（如促銷海報外框、幾何圖形）
+          - 過濾：寬高 >= MIN_DRAW_SIZE，面積 < 頁面 80%，rect 色彩為無填色或淺色，未被現有 Figure 覆蓋
+        """
+        MIN_SIZE      = 30    # pt，get_images 寬高最小值
+        MIN_DRAW_SIZE = 40    # pt，get_drawings 寬高最小值（排除短線、底線等裝飾線）
+        MAX_PAGE_RATIO = 0.8  # 超過頁面面積 80% 視為全頁底圖，略過
+
+        page_area = page.rect.get_area()
+        existing_rects = [
+            fitz.Rect(b["bbox"]) for b in flat_blocks if b["block_type"] == "Figure"
+        ]
+        new_figures = []
+
+        # ── 來源一：嵌入點陣圖 ──────────────────────────────────────────
+        seen_xrefs = set()
+        for img_info in page.get_images(full=True):
+            xref = img_info[0]
+            if xref in seen_xrefs:
+                continue
+            seen_xrefs.add(xref)
+            for rect in page.get_image_rects(xref):
+                if rect.is_empty:
+                    continue
+                if rect.width < MIN_SIZE or rect.height < MIN_SIZE:
+                    continue
+                if rect.get_area() / page_area >= MAX_PAGE_RATIO:
+                    continue
+                if self._is_covered_by(rect, existing_rects):
+                    continue
+                new_figures.append({
+                    "block_type": "Figure",
+                    "bbox": [rect.x0, rect.y0, rect.x1, rect.y1],
+                    "content": None,
+                    "image_path": None,
+                    "source": "pymupdf_img",
+                })
+                existing_rects.append(rect)
+
+        # ── 來源二：向量繪圖外框 ─────────────────────────────────────────
+        for path in page.get_drawings():
+            rect = path.get("rect")
+            if rect is None or rect.is_empty:
+                continue
+            if rect.width < MIN_DRAW_SIZE or rect.height < MIN_DRAW_SIZE:
+                continue
+            if rect.get_area() / page_area >= MAX_PAGE_RATIO:
+                continue
+            # 只保留「閉合路徑」（closed=True）且有實際框線的 path
+            if not path.get("closePath", False) and not path.get("fill"):
+                continue
+            # 排除純黑色填色大區塊（文字底色、分隔線填色等）
+            fill = path.get("fill")
+            if fill and fill != (1, 1, 1) and sum(fill) < 1.5:
+                continue
+            if self._is_covered_by(rect, existing_rects):
+                continue
+            new_figures.append({
+                "block_type": "Figure",
+                "bbox": [rect.x0, rect.y0, rect.x1, rect.y1],
+                "content": None,
+                "image_path": None,
+                "source": "pymupdf_draw",
+            })
+            existing_rects.append(rect)
+
+        return new_figures
+
+    def _is_covered_by(self, rect, existing_rects, threshold=0.5):
+        """
+        判斷 rect 是否已被 existing_rects 中某個矩形充分覆蓋。
+        覆蓋率 = 交集面積 / rect 面積 >= threshold。
+        """
+        rect_area = rect.get_area()
+        if rect_area == 0:
+            return True
+        for er in existing_rects:
+            intersection = rect & er
+            if not intersection.is_empty:
+                if intersection.get_area() / rect_area >= threshold:
+                    return True
+        return False
 
     def _extract_figures(self, flat_blocks, page, page_index):
         """

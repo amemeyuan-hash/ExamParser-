@@ -42,6 +42,10 @@ def main():
         "--figures", action="store_true",
         help="截取 Figure 圖片（未使用 --run-dir 時需明確指定）"
     )
+    parser.add_argument(
+        "--doclayout", action="store_true",
+        help="啟用 DocLayout-YOLO 補建 Figure（需安裝 doclayout-yolo）"
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.input):
@@ -63,7 +67,12 @@ def main():
     if figure_dir:
         print(f"Figure 截圖輸出至: {figure_dir}")
 
-    extractor = ExamExtractor(args.input, figure_output_dir=figure_dir, image_path_base=BASE_DIR)
+    extractor = ExamExtractor(
+        args.input,
+        figure_output_dir=figure_dir,
+        image_path_base=BASE_DIR,
+        use_doclayout=args.doclayout,
+    )
     data = extractor.extract_raw_data()
 
     os.makedirs(os.path.dirname(json_path), exist_ok=True)

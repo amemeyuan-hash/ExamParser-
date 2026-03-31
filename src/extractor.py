@@ -16,13 +16,17 @@ from utils import sort_blocks
 
 
 class ExamExtractor:
-    def __init__(self, pdf_path, figure_output_dir=None, image_path_base=None):
+    def __init__(self, pdf_path, figure_output_dir=None, image_path_base=None,
+                 use_doclayout=False):
         self.pdf_path = pdf_path
         # Figure 截圖的輸出目錄；None 表示不截圖，只記錄 bbox
         self.figure_output_dir = figure_output_dir
         # JSON 中 image_path 相對於此目錄輸出；None 表示保留絕對路徑
         self.image_path_base = image_path_base
         self._model_dict = None
+        # DocLayout-YOLO 補建開關及 lazy-loaded 模型
+        self.use_doclayout = use_doclayout
+        self._doclayout_model = None
 
     def _get_model_dict(self):
         """延遲載入 Marker 模型（避免 import 時就佔用記憶體）。"""
@@ -58,7 +62,7 @@ class ExamExtractor:
             for block in page_data.children:
                 flat_blocks.extend(self._flatten_block(block))
 
-            # 補充 Marker 未偵測到的嵌入圖片
+            # 補充 Marker 未偵測到的圖形
             flat_blocks.extend(self._supplement_figures(flat_blocks, page))
 
             # 轉為 sort_blocks() 相容的 tuple，排序後取出 block dict
@@ -300,6 +304,90 @@ class ExamExtractor:
                 "source": "pymupdf_draw",
             })
             existing_rects.append(rect)
+
+        # ── 來源三：DocLayout-YOLO ML 偵測 ──────────────────────────────────
+        if self.use_doclayout:
+            new_figures.extend(
+                self._supplement_figures_doclayout(page, page_area, existing_rects)
+            )
+
+        return new_figures
+
+    def _supplement_figures_doclayout(self, page, page_area, existing_rects):
+        """
+        以 DocLayout-YOLO 偵測頁面中 Marker 未偵測到的圖形區域。
+
+        流程：
+          1. 以 fitz 1x 渲染頁面為 PIL Image
+          2. DocLayout-YOLO 推理，取 "Figure" / "Picture" 標籤的 bbox
+          3. 像素座標 → PDF 座標
+          4. 過濾：寬高不足、面積過大、已被現有 Figure 覆蓋
+        """
+        from doclayout_yolo import YOLOv10
+        from PIL import Image as PILImage
+
+        MIN_SIZE      = 30    # pt，與 get_images 一致
+        MAX_PAGE_RATIO = 0.8
+        CONF_THRESHOLD = 0.3
+        FIGURE_LABELS  = {"figure", "picture"}  # 大小寫無關，見下方 lower()
+
+        # 延遲載入模型（只在第一次呼叫時初始化）
+        if self._doclayout_model is None:
+            from huggingface_hub import hf_hub_download
+            pt_path = hf_hub_download(
+                repo_id="juliozhao/DocLayout-YOLO-DocStructBench",
+                filename="doclayout_yolo_docstructbench_imgsz1024.pt",
+            )
+            self._doclayout_model = YOLOv10(pt_path)
+
+        # 渲染頁面為 PIL Image（1x 解析度，與 Marker layout 偵測一致）
+        pix = page.get_pixmap(matrix=fitz.Matrix(1, 1))
+        img = PILImage.frombytes("RGB", [pix.width, pix.height], pix.samples)
+
+        # 像素座標 → PDF 座標的縮放比例
+        scale_x = page.rect.width  / pix.width
+        scale_y = page.rect.height / pix.height
+
+        # DocLayout-YOLO 推理
+        det_res = self._doclayout_model.predict(
+            img,
+            imgsz=1024,
+            conf=CONF_THRESHOLD,
+            verbose=False,
+        )
+
+        new_figures = []
+        for result in det_res:
+            if result.boxes is None:
+                continue
+            for box in result.boxes:
+                label = result.names[int(box.cls[0])].lower()
+                if label not in FIGURE_LABELS:
+                    continue
+
+                # 像素 bbox → PDF bbox
+                x0p, y0p, x1p, y1p = box.xyxy[0].tolist()
+                x0 = x0p * scale_x
+                y0 = y0p * scale_y
+                x1 = x1p * scale_x
+                y1 = y1p * scale_y
+                rect = fitz.Rect(x0, y0, x1, y1)
+
+                if rect.width < MIN_SIZE or rect.height < MIN_SIZE:
+                    continue
+                if rect.get_area() / page_area >= MAX_PAGE_RATIO:
+                    continue
+                if self._is_covered_by(rect, existing_rects):
+                    continue
+
+                new_figures.append({
+                    "block_type": "Figure",
+                    "bbox": [x0, y0, x1, y1],
+                    "content": None,
+                    "image_path": None,
+                    "source": "doclayout",
+                })
+                existing_rects.append(rect)
 
         return new_figures
 

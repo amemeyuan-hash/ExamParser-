@@ -6,12 +6,12 @@
 
 ## 專案狀態
 
-**目前階段：Phase 2（Marker 管線整合）**
+**目前階段：Phase 3（LaTeX 轉 Word，待開始）**
 
 | 階段 | 說明 | 狀態 |
 |------|------|------|
 | Phase 1 | OCR 工具評估：pymupdf4llm / PaddleOCR / Marker / Pix2Text | ✅ 完成，選定 Marker |
-| Phase 2 | Marker 整合至正式管線，輸出結構化 JSON | 🔄 進行中 |
+| Phase 2 | Marker 整合至正式管線，輸出結構化 JSON | ✅ 結案 |
 | Phase 3 | LaTeX 轉 Word（python-docx + MathML） | ⏳ 待開始 |
 | Phase 4 | AI 審查（題目邏輯檢查、錯誤標記） | ⏳ 待規劃 |
 

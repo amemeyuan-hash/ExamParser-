@@ -219,18 +219,24 @@ rendered = converter(input_pdf)
 - [x] `main.py` 輸出格式與 JSON schema 確認一致（2026-03-30）
 - [x] 多樣本測試完成（2026-03-31）：5 份樣本全部跑通，詳見 `written_record/TEST_REPORT.md`
 - [x] PyMuPDF 圖形補建嘗試（2026-03-31）：get_images + get_drawings，確認對掃描 PDF 無效
+- [x] DocLayout-YOLO 補建實作（2026-03-31）：新增 `--doclayout` 參數，`_supplement_figures_doclayout()` 方法，視覺化青色框
 
 ### 目前斷點
 
-- [ ] 評估下一步方向：進入 Phase 3 Word 輸出 vs 繼續研究 Surya 二次偵測
+- [x] 執行 sample3 / sample5 驗證 DocLayout-YOLO 補建效果（2026-03-31）：
+  - sample5：0 → 17 Figure，小型幾何圖全數補建，精準度足夠 ✅
+  - sample3 P2：0 → 1 Figure，體重示意圖補建成功 ✅
+  - sample3 P1 促銷海報仍未補建（個案，待大量樣本後確認是否通病）
 
-**已確認的上游限制：**
+**Phase 2 結案（2026-03-31）：圖形偵測問題已達可接受水準，進入 Phase 3。**
 
-| 優先級 | 問題 | 影響範圍 |
-|--------|------|---------|
-| 🔴 高 | 有外框選擇題塌縮為單一 Form，無法逐題提取 | sample2、sample4（HA114 / M 版本） |
-| 🟡 中 | 有實質內容圖形未偵測 | sample3（KA114） |
-| 🟡 中 | 小型幾何線稿圖低於 Marker 偵測門檻 | sample5（NA114 figure 版本） |
+**已知剩餘限制：**
+
+| 優先級 | 問題 | 影響範圍 | 狀態 |
+|--------|------|---------|------|
+| 🔴 高 | 有外框選擇題塌縮為單一 Form | sample2、sample4（HA114 / M 版本） | 待 Phase 3 前評估（OpenCV 預處理 / VLM） |
+| 🟡 低 | 個別大型圖形仍有漏補（如 sample3 P1 促銷海報） | 個案，未確認是否通病 | 待大量樣本後統計 |
+| ⚠️ 已知 | Table 欄位數字相連（`6114` 而非 `6,1,14`） | 所有含表格考卷 | Phase 3 Word 輸出前修正 |
 
 ### 圖片處理能力說明
 
@@ -265,3 +271,30 @@ rendered = converter(input_pdf)
 | **小型幾何圖未偵測** | 寬高 < ~120pt 低於偵測門檻 | Surya layout model |
 
 > 驗證方式：直接存取 `rendered.children` 的 `block.children` 確認原始 html，確定 extractor.py 輸出正確，問題出在上游 Marker。
+
+---
+
+## 第三階段：LaTeX 轉 Word（待開始）
+
+### 目標
+
+將 `extracted_data.json` 的結構化內容輸出為可編輯的 `.docx` Word 文件，保留：
+- 題目文字與閱讀順序（雙欄 → 線性輸出）
+- 數學公式（LaTeX `$...$` → Word OfficeMath）
+- 圖片嵌入（Figure → 內嵌 PNG）
+- 表格結構（Table HTML → Word 表格，修正數字歧義問題）
+
+### 待規劃技術路徑
+
+| 任務 | 候選方案 | 備註 |
+|------|---------|------|
+| LaTeX → Word 公式 | python-docx + MathML 轉換 / Pandoc | 核心挑戰，需評估 |
+| 圖片嵌入 | python-docx `add_picture()` | 直接可用 |
+| 表格輸出 | python-docx `add_table()` + HTML 解析 | 需同步修正 `_html_to_text()` 數字歧義 |
+| 整體排版 | python-docx 樣式範本 | 待定義樣式規格 |
+
+### 待完成項目
+
+- [ ] 研究 LaTeX → OfficeMath 的技術路徑（Pandoc / python-docx-math / latex2mathml）
+- [ ] 修正 `_html_to_text()` Table 數字歧義問題
+- [ ] 實作 `src/exporter.py` Word 輸出模組

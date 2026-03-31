@@ -62,6 +62,7 @@ python src/main.py --input data/input/sample.pdf --run-dir data/output/runs/2026
 | `--input` | PDF 路徑（必填） |
 | `--figures` | 開啟圖片截取，輸出 PNG 至 `figures/` 子目錄 |
 | `--run-dir` | 測試場次根目錄；自動路由輸出至 `<run-dir>/<pdf檔名>/extracted_data.json` |
+| `--doclayout` | 啟用 DocLayout-YOLO 補建 Figure（需安裝 `doclayout-yolo`，預設關閉） |
 
 ---
 
@@ -76,21 +77,29 @@ python src/main.py --input data/input/sample.pdf --run-dir data/output/runs/2026
 | `_get_model_dict()` | 延遲載入 Marker 模型，避免 import 時佔用記憶體 |
 | `_flatten_block(block)` | 遞迴展開 `ListGroup → ListItem`，過濾 PageHeader/PageFooter |
 | `_html_to_text(html)` | inline `<math>` 轉 `$...$`，block `<math>` 轉 `$$...$$`，移除其他 HTML 標籤 |
-| `_supplement_figures(flat_blocks, page)` | 嘗試以 PyMuPDF 補建未偵測圖形（見下方說明） |
-| `_extract_figures(flat_blocks, page, page_index)` | 以 Marker Figure bbox 呼叫 `page.get_pixmap(clip=)` 截圖（排序後執行） |
+| `_supplement_figures(flat_blocks, page)` | 整合三個來源補建未偵測圖形（見下方說明） |
+| `_supplement_figures_doclayout(page, page_area, existing_rects)` | DocLayout-YOLO ML 補建（需 `use_doclayout=True`） |
+| `_extract_figures(flat_blocks, page, page_index)` | 以 Figure bbox 呼叫 `page.get_pixmap(clip=)` 截圖（排序後執行） |
 | `_associate_figures(blocks)` | 為每個 Figure 找最近題目；前一個為結構性 block 則改取後一個 |
 | `_is_covered_by(rect, existing_rects)` | 判斷矩形是否已被現有 Figure 覆蓋（覆蓋率 ≥ 50%） |
 
-**`_supplement_figures()` 說明：**
+**`_supplement_figures()` — 三個補建來源：**
 
-嘗試以 PyMuPDF 補建 Marker 未偵測到的圖形，有兩個來源：
+| 來源 | 方法 | 對掃描 PDF | source 欄位 |
+|------|------|-----------|------------|
+| `pymupdf_img` | `page.get_images()` 取嵌入點陣圖 | ❌ 只有全頁底圖，過濾後結果為 0 | `"pymupdf_img"` |
+| `pymupdf_draw` | `page.get_drawings()` 取向量路徑外框 | ❌ 掃描 PDF 無向量路徑，回傳空列表 | `"pymupdf_draw"` |
+| `doclayout` | DocLayout-YOLO 模型推理 | ✅ 可偵測圖形區域 | `"doclayout"` |
 
-| 來源 | 方法 | 對掃描 PDF |
-|------|------|-----------|
-| `pymupdf_img` | `page.get_images()` 取嵌入點陣圖 | ❌ 只有全頁底圖，MAX_PAGE_RATIO=0.8 過濾後結果為 0 |
-| `pymupdf_draw` | `page.get_drawings()` 取向量路徑外框 | ❌ 掃描 PDF 無向量路徑，回傳空列表 |
+- 來源一、二保留（對數位原生 PDF 有效），掃描考卷輸出 0 補建屬預期行為
+- 來源三（DocLayout-YOLO）需傳入 `use_doclayout=True` 才啟用，模型採 lazy loading
 
-補建邏輯保留在程式碼中，對數位原生 PDF 有效；對掃描考卷輸出 0 補建屬預期行為。
+**DocLayout-YOLO 技術細節：**
+- 套件：`doclayout-yolo`（Ultralytics YOLOv10 架構，DocStructBench 訓練集）
+- 模型：`juliozhao/DocLayout-YOLO-DocStructBench`（首次執行自動下載 ~100 MB）
+- 信心度閾值：`conf=0.3`（低門檻，配合 `_is_covered_by()` 去重）
+- 偵測標籤：只取 `"figure"` / `"picture"`（大小寫無關），其他標籤略過
+- 座標轉換：1x fitz 渲染 → pixel bbox × (page.rect / pix.size) → PDF 座標
 
 **輸出格式（每一頁）：**
 
@@ -125,7 +134,7 @@ python src/main.py --input data/input/sample.pdf --run-dir data/output/runs/2026
 | `bbox` | ✅ | ✅ | `[x0, y0, x1, y1]`，PDF 標準座標系 |
 | `content` | ✅ | — | 純文字（含 LaTeX `$...$`）；Figure 固定為 `null` |
 | `image_path` | — | ✅ | 相對於專案根目錄的 PNG 路徑；未開啟 `--figures` 時為 `null` |
-| `source` | — | ✅ | `"marker"`、`"pymupdf_img"`、`"pymupdf_draw"` |
+| `source` | — | ✅ | `"marker"`、`"pymupdf_img"`、`"pymupdf_draw"`、`"doclayout"` |
 | `related_block_index` | — | ✅ | 關聯題目在同頁 `blocks` 陣列中的索引 |
 | `related_content` | — | ✅ | 關聯題目 `content` 前 60 字（供快速人工核查） |
 
@@ -167,6 +176,7 @@ python src/visualizer.py --input data/input/sample3.pdf --run-dir data/output/ru
 | 橙 | Figure | Marker 原生偵測 |
 | 粉紅 | Figure (source=pymupdf_img) | PyMuPDF get_images 補建 |
 | 黃綠 | Figure (source=pymupdf_draw) | PyMuPDF get_drawings 補建 |
+| 青 | Figure (source=doclayout) | DocLayout-YOLO 補建 |
 | 藍 | Table | — |
 | 紫 | Equation | — |
 | 棕 | Text | — |
@@ -261,8 +271,8 @@ rendered = converter(pdf_path)
 | 數學公式變成亂碼 | ✅ 已解決（第二階段） | Marker 輸出標準 LaTeX |
 | 圖片尚未提取 | ✅ 已解決（第二階段） | Marker bbox → PyMuPDF `get_pixmap(clip=)` 截圖 |
 | 文字與圖片未關聯 | ✅ 已解決（第二階段） | `_associate_figures()` 前後鄰近策略 |
-| 有外框考卷 Form 塌縮 | ⚠️ 已知限制 | Marker 上游模型問題，目前無修正方案 |
-| 圖形偵測漏判 | ⚠️ 已知限制 | Marker/Surya 模型層限制；PyMuPDF 補建對掃描 PDF 無效 |
+| 有外框考卷 Form 塌縮 | ⚠️ 已知限制 | Marker/Surya 上游模型問題；待評估（OpenCV 預處理 / VLM 救援） |
+| 圖形偵測漏判 | 🔄 改善中 | `--doclayout` 啟用 DocLayout-YOLO 補建（待測試驗證效果） |
 | Table 純文字數字歧義 | ⚠️ 待第三階段處理 | `_html_to_text()` 改為保留 HTML 或插入分隔符 |
 | 無法輸出 Word | ⏳ 待處理 | 第三階段 |
 

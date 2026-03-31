@@ -26,7 +26,7 @@
 
 &#x20;  - \*\*核心管線：\*\* `src/extractor.py` 已完成重寫為 \*\*Marker PdfConverter\*\* 管線，遞迴解析、排序、圖片截取與關聯均已實作完成。
 
-&#x20;  - \*\*目前斷點：\*\* 多樣本測試完成，確認 3 類 Marker 圖形偵測限制（Form 塌縮、圖形漏判、小型幾何圖），PyMuPDF 補建對掃描 PDF 無效，評估進入 Phase 3。
+&#x20;  - \*\*目前斷點：\*\* Phase 2 結案。DocLayout-YOLO 補建（`--doclayout`）解決小型幾何圖漏判問題（sample5: 0→17 Figure）。剩餘限制：有外框版型 Form 塌縮（sample2/4）待 Phase 3 前評估。**下一步：Phase 3 LaTeX 轉 Word。**
 
 &#x20;  - \*\*排版邏輯：\*\* 必須複用 `src/utils.py` 中的 `sort\_blocks()` 邏輯處理台灣考卷的雙欄/跨欄位排版。
 

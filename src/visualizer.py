@@ -72,6 +72,9 @@ def visualize_layout(input_pdf, json_path, output_pdf):
             elif src == "pymupdf_draw":
                 color  = (0.4, 0.8, 0.0)  # 黃綠：向量繪圖框補建
                 abbrev = "FIG(draw)"
+            elif src == "doclayout":
+                color  = (0.0, 0.8, 0.8)  # 青色：DocLayout-YOLO 補建
+                abbrev = "FIG(dl)"
 
             # 色框
             page.draw_rect(rect, color=color, width=1.5)
@@ -99,6 +102,7 @@ def _print_legend():
         ("FIG Figure",         "橙（Marker 原生偵測）"),
         ("FIG(img) Figure",    "粉紅（PyMuPDF get_images 補建）"),
         ("FIG(draw) Figure",   "黃綠（PyMuPDF get_drawings 補建）"),
+        ("FIG(dl)   Figure",   "青色（DocLayout-YOLO 補建）"),
         ("TBL Table",          "藍"),
         ("EQ  Equation",       "紫"),
         ("TXT Text",           "棕"),

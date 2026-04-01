@@ -228,14 +228,14 @@ rendered = converter(input_pdf)
   - sample3 P2：0 → 1 Figure，體重示意圖補建成功 ✅
   - sample3 P1 促銷海報仍未補建（個案，待大量樣本後確認是否通病）
 
-**Phase 2 結案（2026-03-31）：圖形偵測問題已達可接受水準，進入 Phase 3。**
+**Phase 2 結案（2026-03-31）：圖形偵測問題已達可接受水準。**
 
 **已知剩餘限制：**
 
 | 優先級 | 問題 | 影響範圍 | 狀態 |
 |--------|------|---------|------|
-| 🔴 高 | 有外框選擇題塌縮為單一 Form | sample2、sample4（HA114 / M 版本） | 待 Phase 3 前評估（OpenCV 預處理 / VLM） |
-| 🟡 低 | 個別大型圖形仍有漏補（如 sample3 P1 促銷海報） | 個案，未確認是否通病 | 待大量樣本後統計 |
+| 🔴 高 | 有外框選擇題塌縮為單一 Form | **確認為通病**（sample2/4 + sample6 P3/4/6） | Phase 3 前需評估修正（OpenCV / VLM） |
+| 🟡 低 | 個別大型圖形仍有漏補（如 sample3 P1 促銷海報） | 個案 | 待更多同版型樣本確認 |
 | ⚠️ 已知 | Table 欄位數字相連（`6114` 而非 `6,1,14`） | 所有含表格考卷 | Phase 3 Word 輸出前修正 |
 
 ### 圖片處理能力說明
@@ -295,6 +295,7 @@ rendered = converter(input_pdf)
 
 ### 待完成項目
 
+- [ ] **優先評估 Form 塌縮修正**：OpenCV 塗白外框線 vs VLM 救援，確認可行性後再推進 Word 輸出
 - [ ] 研究 LaTeX → OfficeMath 的技術路徑（Pandoc / python-docx-math / latex2mathml）
 - [ ] 修正 `_html_to_text()` Table 數字歧義問題
 - [ ] 實作 `src/exporter.py` Word 輸出模組

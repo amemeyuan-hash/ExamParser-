@@ -1,0 +1,32 @@
+# layout_configs/NA114.yaml
+# 適用版本：NA114（sample1, sample5 等）
+#
+# NA114 版型說明：
+#   - 雙欄排版，左欄為主體（選擇題 Q1-Q5、填充題 1-8），右欄為延續（Q6-Q10、填充題 9-10）
+#   - 三、計算題 標題位於右欄（非跨欄），sort_blocks 不應將其作為分節點
+#   - 直接使用「左欄全部→右欄全部」順序即可得到正確閱讀順序
+
+version: "NA114"
+
+layout:
+  type: "dual_column"
+  # mid_line 省略 → 自動用 page.rect.width / 2
+
+# 頁首忽略區域：y0 < y_max 的 block 過濾掉（頁面標題如「七年級數學(二)【第1回】」）
+ignore_regions:
+  - name: "page_header"
+    y_max: 80
+
+# 作為 sort_blocks full_width 分節點的確切字串（OCR 偵測到的原始字串）
+# NA114 所有 SectionHeader 都在單欄內，不應作為跨欄分節點，故留空
+section_dividers: []
+
+# 裝飾文字 pattern（role = "decoration"，後續 Phase 4 可選擇跳過輸出）
+decoration_patterns:
+  - "年___班"
+  - "答對題數"
+  - "評分說明"
+
+# 章節子標題 regex（role = "section"，但 NOT 分節點）
+# 匹配 "1-1 二元一次方程式" 等小節標題
+subsection_pattern: "^\\d+-\\d+"

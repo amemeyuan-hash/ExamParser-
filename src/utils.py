@@ -1,9 +1,14 @@
 # src/utils.py
-def sort_blocks(blocks, mid_line):
+def sort_blocks(blocks, mid_line, section_dividers=None):
     """
     依照台灣考卷閱讀順序排序：
     以 full_width 區塊（跨欄標題）作為分節點，將頁面切成多個區段。
     每個區段內的順序為：左欄（按 Y 軸）→ 右欄（按 Y 軸）。
+
+    section_dividers：
+      None  → 所有 SectionHeader 都作為 full_width 分節點（向後相容的原始行為）
+      set() → 只有 content 完全匹配集合內字串的 SectionHeader 才升為 full_width；
+              空集合表示此版型無跨欄 SectionHeader 需要作為分節點
     """
     full_width = []
     left_col = []
@@ -11,7 +16,15 @@ def sort_blocks(blocks, mid_line):
 
     for b in blocks:
         x0, y0, x1, y1, content, block_no, block_type = b
-        if x0 < mid_line - 10 and x1 > mid_line + 10:
+        is_span = (x0 < mid_line - 10 and x1 > mid_line + 10)
+
+        if not is_span and block_type == "SectionHeader":
+            if section_dividers is None:
+                is_span = True                  # 舊行為：全部 SectionHeader 升為 full_width
+            elif (content.get("content") if isinstance(content, dict) else content) in section_dividers:
+                is_span = True                  # 僅宣告的字串才升為 full_width
+
+        if is_span:
             full_width.append(b)
         elif x1 <= mid_line + 10:
             left_col.append(b)

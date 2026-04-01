@@ -274,7 +274,7 @@ rendered = converter(input_pdf)
 
 ---
 
-## 第三階段：LaTeX 轉 Word（待開始）
+## 第三階段：LaTeX 轉 Word（進行中）
 
 ### 目標
 
@@ -284,18 +284,48 @@ rendered = converter(input_pdf)
 - 圖片嵌入（Figure → 內嵌 PNG）
 - 表格結構（Table HTML → Word 表格，修正數字歧義問題）
 
-### 待規劃技術路徑
+### 技術路徑（已確認）
 
-| 任務 | 候選方案 | 備註 |
-|------|---------|------|
-| LaTeX → Word 公式 | python-docx + MathML 轉換 / Pandoc | 核心挑戰，需評估 |
-| 圖片嵌入 | python-docx `add_picture()` | 直接可用 |
-| 表格輸出 | python-docx `add_table()` + HTML 解析 | 需同步修正 `_html_to_text()` 數字歧義 |
-| 整體排版 | python-docx 樣式範本 | 待定義樣式規格 |
+| 任務 | 方案 | 狀態 |
+|------|------|------|
+| LaTeX → Word 公式 | `latex2mathml` → MathML → `MML2OMML.XSL` → OMML | ✅ 實作完成 |
+| 圖片嵌入 | python-docx `add_picture()`，依 bbox pt 比例縮放 | ✅ 實作完成 |
+| 題目跨頁防護 | `keep_with_next` 段落屬性，題幹 regex 分組 | ✅ 實作完成 |
+| 表格數字歧義 | `_html_to_text()` 加 `</td>` → `' \| '` 分隔 | ✅ 已修正 |
+| Form 塌縮提示 | 面積比 ≥ 25% 輸出警告段落 | ✅ 實作完成 |
+| 章節標題分節 | `sort_blocks` SectionHeader 強制 full_width | ✅ 實作完成 |
+| 版型配置介入排序 | `LayoutConfig` + `layout_configs/NA114.yaml`，`section_dividers` 控制分節點 | ✅ 實作完成 |
+| role 自動標注 | `LayoutConfig.apply_roles()` 依版型 YAML 填入 `section` / `decoration` | ✅ 實作完成 |
 
-### 待完成項目
+### 完成項目
 
-- [ ] **優先評估 Form 塌縮修正**：OpenCV 塗白外框線 vs VLM 救援，確認可行性後再推進 Word 輸出
-- [ ] 研究 LaTeX → OfficeMath 的技術路徑（Pandoc / python-docx-math / latex2mathml）
-- [ ] 修正 `_html_to_text()` Table 數字歧義問題
-- [ ] 實作 `src/exporter.py` Word 輸出模組
+- [x] `src/exporter.py` 實作完成（2026-04-01）：`ExamExporter` 類別，LaTeX → OMML，圖片嵌入，題目分組
+- [x] `assets/MML2OMML.XSL` 從 Office 安裝目錄取得，放置 `assets/`
+- [x] `src/main.py` 新增 `--word` / `--json` 參數，支援純 Word 輸出模式
+- [x] `_html_to_text()` 表格分隔修正（`</td>` → `' | '`，`</tr>` → `'\n'`）
+- [x] `sort_blocks()` SectionHeader 強制 full_width（2026-04-01）
+- [x] `extractor.py` sort_input 傳入實際 block_type；所有 block dict 預留 `"role": null`
+- [x] sample1 Word 輸出驗證（2026-04-01）：6 個 OMML 公式，2 張嵌入圖片，61 段落，章節標題位置正確
+- [x] 版型配置（LayoutConfig）機制實作（2026-04-01）：`layout_configs/NA114.yaml` + `src/layout_config.py`，修正右欄 SectionHeader 題目位移 regression
+
+### 已知問題（Phase 3 範圍內待處理）
+
+| 優先 | 問題 | 說明 |
+|------|------|------|
+| 🟡 中 | 圖片裁切無留白 | `_extract_figures()` 直接用 bbox，圖文間距偏緊；需加 padding |
+| 🟡 中 | 部分負號 OCR 缺失 | Marker/Surya 辨識精度問題，exporter 層無法補救 |
+| 🟡 低 | 裝飾文字（年班號）無法自動過濾 | `--layout-config` 可標注 `role="decoration"`，但 exporter 目前仍輸出；Phase 4 決定是否跳過 |
+
+### Phase 4 預留設計（已實作）
+
+JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
+
+| role 值 | 意義 |
+|---------|------|
+| `"question_stem"` | 題幹（含題號） |
+| `"option"` | 選項（A/B/C/D） |
+| `"section"` | 章節標題 |
+| `"decoration"` | 裝飾文字（年班號、評分說明等） |
+| `"figure"` | 圖片 |
+| `"equation"` | 獨立公式 |
+| `null` | 未分類（Phase 4 處理前預設值） |

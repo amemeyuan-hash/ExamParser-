@@ -17,7 +17,7 @@ from utils import sort_blocks
 
 class ExamExtractor:
     def __init__(self, pdf_path, figure_output_dir=None, image_path_base=None,
-                 use_doclayout=False):
+                 use_doclayout=False, layout_config=None):
         self.pdf_path = pdf_path
         # Figure 截圖的輸出目錄；None 表示不截圖，只記錄 bbox
         self.figure_output_dir = figure_output_dir
@@ -27,6 +27,8 @@ class ExamExtractor:
         # DocLayout-YOLO 補建開關及 lazy-loaded 模型
         self.use_doclayout = use_doclayout
         self._doclayout_model = None
+        # 版型配置（LayoutConfig 或 None）
+        self.layout_config = layout_config
 
     def _get_model_dict(self):
         """延遲載入 Marker 模型（避免 import 時就佔用記憶體）。"""
@@ -65,12 +67,21 @@ class ExamExtractor:
             # 補充 Marker 未偵測到的圖形
             flat_blocks.extend(self._supplement_figures(flat_blocks, page))
 
+            # 版型配置：過濾頁首區域
+            if self.layout_config:
+                flat_blocks = self.layout_config.filter_ignored(flat_blocks)
+
             # 轉為 sort_blocks() 相容的 tuple，排序後取出 block dict
             sort_input = [
-                (b["bbox"][0], b["bbox"][1], b["bbox"][2], b["bbox"][3], b, i, 0)
+                (b["bbox"][0], b["bbox"][1], b["bbox"][2], b["bbox"][3], b, i, b["block_type"])
                 for i, b in enumerate(flat_blocks)
             ]
-            sorted_blocks = [t[4] for t in sort_blocks(sort_input, mid_line)]
+            dividers = self.layout_config.section_dividers if self.layout_config else None
+            sorted_blocks = [t[4] for t in sort_blocks(sort_input, mid_line, section_dividers=dividers)]
+
+            # 版型配置：設定 block 的 role 欄位
+            if self.layout_config:
+                self.layout_config.apply_roles(sorted_blocks)
 
             # 截取 Figure 圖片（需在排序後執行，使 fig counter 符合閱讀順序）
             if self.figure_output_dir:
@@ -122,7 +133,8 @@ class ExamExtractor:
                 "block_type": "Figure",
                 "bbox": bbox,
                 "content": None,
-                "image_path": None
+                "image_path": None,
+                "role": None,
             }]
 
         if block_type == "Equation":
@@ -131,7 +143,8 @@ class ExamExtractor:
                 "block_type": "Equation",
                 "bbox": bbox,
                 "content": latex,
-                "image_path": None
+                "image_path": None,
+                "role": None,
             }]
 
         # ListItem, Text, SectionHeader, Table, Form …
@@ -142,7 +155,8 @@ class ExamExtractor:
             "block_type": block_type,
             "bbox": bbox,
             "content": text.strip(),
-            "image_path": None
+            "image_path": None,
+            "role": None,
         }]
 
     # ------------------------------------------------------------------ #
@@ -161,6 +175,8 @@ class ExamExtractor:
         將含有 inline LaTeX 的 HTML 轉為可讀純文字：
         - <math display="inline">...</math> → $...$
         - <math ...>...</math>              → $$...$$
+        - 表格儲存格（</td>/</th>）加 ' | ' 分隔，避免數字黏連
+        - 表格列（</tr>）加換行
         - 其他 HTML 標籤移除
         - HTML 實體反轉義
         """
@@ -174,6 +190,8 @@ class ExamExtractor:
             lambda m: f'$${m.group(1).strip()}$$',
             text, flags=re.DOTALL
         )
+        text = re.sub(r'</(td|th)>', ' | ', text)
+        text = re.sub(r'</tr>', '\n', text)
         text = re.sub(r'<[^>]+>', '', text)
         text = (text
                 .replace('&lt;', '<')
@@ -275,6 +293,7 @@ class ExamExtractor:
                     "content": None,
                     "image_path": None,
                     "source": "pymupdf_img",
+                    "role": None,
                 })
                 existing_rects.append(rect)
 
@@ -302,6 +321,7 @@ class ExamExtractor:
                 "content": None,
                 "image_path": None,
                 "source": "pymupdf_draw",
+                "role": None,
             })
             existing_rects.append(rect)
 
@@ -386,6 +406,7 @@ class ExamExtractor:
                     "content": None,
                     "image_path": None,
                     "source": "doclayout",
+                    "role": None,
                 })
                 existing_rects.append(rect)
 

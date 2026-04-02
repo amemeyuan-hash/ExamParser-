@@ -189,3 +189,52 @@
 3. 目前僅 HA114/M 版型受影響，NA114/KA114 版型（樣本量多）不受影響
 
 **觸發重評時機：** 當有 HA114/M 版型的大量樣本需要批次處理時，再實作修正方案。
+
+---
+
+## 六、版型配置長期策略（2026-04-01）
+
+### 現況定位
+
+`layout_configs/NA114.yaml` 是為了修正 Phase 3 中「右欄 SectionHeader 切斷左欄題目」的 regression 而引入的 bridge 機制。它的正式定位是：
+
+**短期（Phase 3）：** 人工填寫，解決特定版型的排序問題
+**中期（Phase 4）：** AI 分析第一次跑出的 JSON，自動草稿 YAML，人工確認
+**長期（Phase 4 穩定後）：** YAML 退為邊緣案例的 manual override，主流程改由 role 標注取代
+
+### 多版型管理規則
+
+| 規則 | 說明 |
+|------|------|
+| 一版型一檔案 | `layout_configs/NA114.yaml`、`layout_configs/HA114.yaml`，版型固定後長期複用 |
+| 命名依版型代號 | 對應試卷版本，可在 YAML 的 `version` 欄位補充描述（如：「七年級數學 第一冊」） |
+| `section_dividers` 使用 prefix match | 改為「content 以字串開頭」而非 exact match，避免 OCR 微差（如 `"三、計算題"` 涵蓋所有分號/配分變體）— **待 Phase 3 後期實作** |
+| 新版型的建立流程 | 先跑一次無 config 的 OCR → 從 JSON 找 SectionHeader blocks → 人工確認 → 填入 YAML |
+
+### YAML 填寫引導（現階段人工流程）
+
+```bash
+# Step 1：先跑一次無 config 的 OCR，取得 JSON
+python src/main.py --input "data/input/new_version.pdf"
+
+# Step 2：從 JSON 找 SectionHeader，確認哪些需要作為分節點
+python -c "
+import json, sys
+sys.stdout.reconfigure(encoding='utf-8')
+with open('data/output/extracted_data.json', encoding='utf-8') as f:
+    data = json.load(f)
+for page in data:
+    for b in page['blocks']:
+        if b['block_type'] == 'SectionHeader':
+            print(repr(b['content']), b['bbox'])
+"
+
+# Step 3：根據輸出建立新版型 YAML（複製 NA114.yaml 為範本修改）
+```
+
+### 版型配置與 Phase 4 AI 的關係
+
+Phase 4 的 Role Classifier 直接分析 block content，可自動判斷哪些是 `"section"` 角色。
+當 Phase 4 穩定後，`section_dividers` 的需求會降低——因為 sort_blocks 可以改用 role 欄位（Phase 4 填入的 `"section"`）作為分節點依據，而不需要事先在 YAML 中宣告字串。
+
+**最終狀態（Phase 4 後）：** `--layout-config` 變為可選的進階參數，大多數考卷不需要指定。

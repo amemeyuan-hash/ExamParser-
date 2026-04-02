@@ -6,14 +6,16 @@
 
 將台灣考卷（掃描 PDF）自動化解析，擷取文字、數學公式、幾何圖形，最終輸出為結構化 JSON 與 Word 文件。
 
-**四階段計畫：**
+**六階段計畫（2026-04-01 修訂）：**
 
 | 階段 | 重點任務 | 狀態 |
 |------|---------|------|
 | 第一階段 | OCR 工具評估與選定 | ✅ 結案（2026-03-29） |
-| 第二階段 | Marker 管線整合，輸出結構化 JSON | 🔄 進行中 |
-| 第三階段 | LaTeX 轉 Word（MathML/python-docx） | ⏳ 待開始 |
-| 第四階段 | AI 審查（題目邏輯檢查、錯誤標記） | ⏳ 待規劃 |
+| 第二階段 | Marker 管線整合，輸出結構化 JSON | ✅ 結案（2026-03-31） |
+| 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
+| 第四階段 | Role 標注 + 題目實體化（AI 介入） | ⏳ 待開始 |
+| 第五階段 | SQL 題庫入庫 + 調用介面 | ⏳ 待規劃 |
+| 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
 
 ---
 
@@ -307,14 +309,18 @@ rendered = converter(input_pdf)
 - [x] `extractor.py` sort_input 傳入實際 block_type；所有 block dict 預留 `"role": null`
 - [x] sample1 Word 輸出驗證（2026-04-01）：6 個 OMML 公式，2 張嵌入圖片，61 段落，章節標題位置正確
 - [x] 版型配置（LayoutConfig）機制實作（2026-04-01）：`layout_configs/NA114.yaml` + `src/layout_config.py`，修正右欄 SectionHeader 題目位移 regression
+- [x] 版型配置驗證（2026-04-02）：y_max 修正為 45，block 數量恢復至 45，Q5–Q8 位置正確（場次 #7）
 
-### 已知問題（Phase 3 範圍內待處理）
+### Phase 3 收尾（已完成）
 
-| 優先 | 問題 | 說明 |
+- [x] 圖片裁切加 padding（2026-04-02）：`_extract_figures()` 加 `FIGURE_PADDING = 8 pt`，clamp 至頁面邊界；3 張 Figure 各增加 16pt 寬高，無邊界溢出
+
+### Phase 3 已確認不修正（移至後續階段）
+
+| 問題 | 原因 | 後續 |
 |------|------|------|
-| 🟡 中 | 圖片裁切無留白 | `_extract_figures()` 直接用 bbox，圖文間距偏緊；需加 padding |
-| 🟡 中 | 部分負號 OCR 缺失 | Marker/Surya 辨識精度問題，exporter 層無法補救 |
-| 🟡 低 | 裝飾文字（年班號）無法自動過濾 | `--layout-config` 可標注 `role="decoration"`，但 exporter 目前仍輸出；Phase 4 決定是否跳過 |
+| 部分文字 OCR 缺字（如「歲」）、負號缺漏 | Marker/Surya OCR 精度限制，exporter 層無法補救 | Phase 4 VLM 補救評估 |
+| 裝飾文字（年班號）仍輸出至 Word | `role="decoration"` 已標注，exporter 未做過濾 | Phase 4 決定是否跳過 |
 
 ### Phase 4 預留設計（已實作）
 
@@ -329,3 +335,111 @@ JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
 | `"figure"` | 圖片 |
 | `"equation"` | 獨立公式 |
 | `null` | 未分類（Phase 4 處理前預設值） |
+
+---
+
+## 第四階段：Role 標注 + 題目實體化（待開始）
+
+### 目標
+
+將排好順序的 blocks 升格為**題目實體（Question Entity）**：每一題對應一個完整物件，包含題幹、選項列表、圖片列表，可直接對應 SQL schema。
+
+### 架構設計
+
+```
+Phase 3 輸出（extracted_data.json，已含 role 部分填入）
+        ↓
+Step 1：Role Classifier（AI）
+  - 輸入：block content + bbox + block_type
+  - 任務：填入 role = question_stem / option / section / decoration
+  - AI 負責語義辨識；Figure/Equation 的 role 已可由 block_type 直接推斷，不需 AI
+
+        ↓
+Step 2：Entity Grouper（規則引擎）
+  - 以 role == "question_stem" 為邊界切割 blocks
+  - 每個實體 = { stem, options[], figures[], equations[] }
+  - 規則可複用 exporter.py 現有的題幹 regex：^[（(）)\s]*\d+[\.\．]
+  - 不需 AI（邊界規則是確定性的）
+
+        ↓
+Step 3：輸出 question_entities.json
+  - 供 Phase 5 SQL 入庫，也可供人工審核
+```
+
+### AI 介入規則（Phase 4 原則）
+
+| 原則 | 說明 |
+|------|------|
+| AI 只做語義判斷 | Role 分類（question_stem vs option vs decoration）屬語義辨識，適合 AI |
+| 規則引擎做結構切割 | 題號邊界（regex）、Figure/Equation 判定屬確定性規則，不需 AI |
+| AI 輸出需有 confidence | 每個 role 標注附信心分數，低信心的 block 標記為人工審核對象 |
+| 批次輸入最小化 token | 每次 API 呼叫只傳同一頁的 content 列表，不傳全文件 |
+| 版型 YAML 的地位下降 | Phase 4 AI 直接填 role，YAML 退為邊緣案例的 manual override |
+
+### Form 塌縮補救（Phase 4 延伸）
+
+已知 HA114/M 版型有 Form 塌縮問題。Phase 4 AI 處理時：
+- 偵測 `block_type == "Form"` 且面積比 ≥ 25%（現有 exporter 警告條件）
+- 將 Form 截圖傳入 Claude API，Prompt 要求直接輸出題目 JSON array
+- 輸出結果替換原始 Form block，再進入 Entity Grouper
+
+詳見 `STRATEGY_NOTES.md` 第五節。
+
+---
+
+## 第五階段：SQL 題庫入庫（待規劃）
+
+### 目標
+
+將 `question_entities.json` 永久儲存至 SQL 題庫，支援跨考卷的題目查詢與新考卷編排。
+
+### Schema 設計（初稿）
+
+```
+QuestionGroups      ← 題組（一段引導文 + 多個子題，會考題本用）
+    │
+    ├─ Questions     ← 每一道題
+    │       ├─ source_version  (NA114 / HA114 / ...)
+    │       ├─ source_file     (原始 PDF 檔名)
+    │       ├─ question_type   (choice / fill_in / calculation)
+    │       ├─ stem_text       (題幹純文字)
+    │       ├─ stem_latex      (題幹內 LaTeX，若有)
+    │       ├─ knowledge_tag   (Phase 4 AI 標注，如「二元一次方程式」)
+    │       └─ parent_group_id (FK → QuestionGroups，一般題為 null)
+    │
+    ├─ Options       ← 選擇題選項
+    │       ├─ question_id (FK)
+    │       ├─ label        (A / B / C / D)
+    │       └─ option_text
+    │
+    └─ Assets        ← 圖片與公式
+            ├─ question_id (FK)
+            ├─ asset_type  (figure / equation)
+            └─ file_path   (PNG 相對路徑)
+```
+
+**`parent_group_id` 說明：** 普通考卷的題目此欄為 `null`；會考題本的題組子題填入 `QuestionGroups.id`。現在設計時就加入此欄，未來擴展零改動。
+
+### 實作工具
+
+- **SQLite**（Python 內建 `sqlite3`）：無需額外安裝，適合單機題庫
+- 若未來需要多人共用或網頁調用，再遷移至 PostgreSQL
+
+---
+
+## 第六階段：會考題本擴展（待規劃）
+
+### 與一般考卷的關鍵差異
+
+| 差異項 | 一般校用考卷 | 台灣國中會考題本 |
+|--------|-----------|----------------|
+| 版面 | 雙欄 | 單欄（多為 A4 兩頁一組） |
+| 題組 | 無（每題獨立） | 有（引導文 + 2–3 子題） |
+| 資訊密度 | 中 | 高（圖文更緊密） |
+| 標題格式 | 「一、選擇題」 | 更複雜的分題說明 |
+
+### 需要的架構調整
+
+1. `layout_configs/CAP.yaml` — 單欄版型配置（`layout.type: single_column`）
+2. Entity Grouper 加入題組邏輯：偵測「引導文」→ 聚合後續子題到同一 `QuestionGroup`
+3. SQL 的 `QuestionGroups` 表在 Phase 5 已預留，此階段直接使用

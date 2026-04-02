@@ -431,7 +431,11 @@ class ExamExtractor:
         """
         對頁面內所有 Figure block 截取高解析度 PNG。
         截圖路徑寫回 block['image_path']。
+
+        padding：向外擴展 FIGURE_PADDING pt，clamp 至頁面邊界，
+        確保圖文之間有適當留白，不因 bbox 貼邊而顯得過緊。
         """
+        FIGURE_PADDING = 8   # pt，視覺留白（1pt ≈ 0.35mm）
         fig_counter = 0
         mat = fitz.Matrix(3, 3)  # 3x 倍率，確保清晰度
 
@@ -439,7 +443,12 @@ class ExamExtractor:
             if block["block_type"] != "Figure":
                 continue
             x0, y0, x1, y1 = block["bbox"]
-            clip = fitz.Rect(x0, y0, x1, y1)
+            # 加 padding 並 clamp 至頁面邊界
+            px0 = max(x0 - FIGURE_PADDING, page.rect.x0)
+            py0 = max(y0 - FIGURE_PADDING, page.rect.y0)
+            px1 = min(x1 + FIGURE_PADDING, page.rect.x1)
+            py1 = min(y1 + FIGURE_PADDING, page.rect.y1)
+            clip = fitz.Rect(px0, py0, px1, py1)
             pix = page.get_pixmap(matrix=mat, clip=clip)
             filename = f"figure_p{page_index + 1}_{fig_counter}.png"
             out_path = os.path.join(self.figure_output_dir, filename)

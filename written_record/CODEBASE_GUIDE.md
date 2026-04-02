@@ -94,7 +94,7 @@ python src/main.py --json data/output/extracted_data.json --word
 | `_html_to_text(html)` | inline `<math>` 轉 `$...$`，block `<math>` 轉 `$$...$$`，移除其他 HTML 標籤 |
 | `_supplement_figures(flat_blocks, page)` | 整合三個來源補建未偵測圖形（見下方說明） |
 | `_supplement_figures_doclayout(page, page_area, existing_rects)` | DocLayout-YOLO ML 補建（需 `use_doclayout=True`） |
-| `_extract_figures(flat_blocks, page, page_index)` | 以 Figure bbox 呼叫 `page.get_pixmap(clip=)` 截圖（排序後執行） |
+| `_extract_figures(flat_blocks, page, page_index)` | 以 Figure bbox + 8pt padding 呼叫 `page.get_pixmap(clip=)` 截圖（排序後執行，clamp 至頁面邊界） |
 | `_associate_figures(blocks)` | 為每個 Figure 找最近題目；前一個為結構性 block 則改取後一個 |
 | `_is_covered_by(rect, existing_rects)` | 判斷矩形是否已被現有 Figure 覆蓋（覆蓋率 ≥ 50%） |
 
@@ -399,7 +399,7 @@ rendered = converter(pdf_path)
 | 無法輸出 Word | ✅ 已解決（第三階段） | `src/exporter.py`，`--word` 參數 |
 | 章節標題夾在題目中間 | ✅ 已解決（第三階段） | `sort_blocks` SectionHeader 強制 full_width |
 | 右欄 SectionHeader 切斷左欄題目 | ✅ 已解決（第三階段） | `section_dividers` 參數 + 版型配置 YAML |
-| 圖片裁切無留白 | ⚠️ 待處理 | `_extract_figures()` 加 padding |
+| 圖片裁切無留白 | ✅ 已解決（第三階段） | `_extract_figures()` 加 8pt padding，clamp 至頁面邊界 |
 
 ---
 

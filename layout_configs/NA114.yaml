@@ -15,7 +15,7 @@ layout:
 # 頁首忽略區域：y0 < y_max 的 block 過濾掉（頁面標題如「七年級數學(二)【第1回】」）
 ignore_regions:
   - name: "page_header"
-    y_max: 80
+    y_max: 45   # 頁首「七年級數學(二)【第1回】」實測 y0=43；設 45 只過濾 y0<45 的 block，不誤刪 y=54+ 的題目內容
 
 # 作為 sort_blocks full_width 分節點的確切字串（OCR 偵測到的原始字串）
 # NA114 所有 SectionHeader 都在單欄內，不應作為跨欄分節點，故留空

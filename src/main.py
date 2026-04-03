@@ -69,19 +69,62 @@ def main():
         help="版型配置 YAML 路徑（e.g. layout_configs/NA114.yaml）；"
              "指定後可修正 SectionHeader 分節邏輯並自動標注 block role"
     )
+    parser.add_argument(
+        "--classify", action="store_true",
+        help="用 AI 對 blocks 填入 role 欄位（需 ai_config.yaml 與 ANTHROPIC_API_KEY）"
+    )
+    parser.add_argument(
+        "--verify", action="store_true",
+        help="用 AI 審查 OCR 品質，輸出 verification_report.json（需 ai_config.yaml）"
+    )
+    parser.add_argument(
+        "--group", action="store_true",
+        help="用規則引擎將 blocks 聚合為 question_entities.json"
+    )
+    parser.add_argument(
+        "--ai-config", type=str, default="ai_config.yaml",
+        help="AI API 設定 YAML 路徑（預設 ai_config.yaml）"
+    )
+    parser.add_argument(
+        "--correct", action="store_true",
+        help="用 Claude Vision 自動修正 OCR 問題，將修正結果寫入 corrected_content 欄位"
+             "（需 --input 指定原始 PDF，建議先執行 --verify）"
+    )
+    parser.add_argument(
+        "--review-word", type=str, nargs="?", const="", default=None,
+        help="從 question_entities.json 輸出人工審核用 Word（不帶路徑則自動命名）"
+    )
     args = parser.parse_args()
 
     # ── 模式判斷 ──────────────────────────────────────────────────────────────
 
-    # --json 模式：直接從現有 JSON 輸出 Word
+    # 解析 ai_config 路徑（後續步驟共用）
+    ai_cfg_path = args.ai_config
+    if not os.path.isabs(ai_cfg_path):
+        ai_cfg_path = os.path.join(BASE_DIR, ai_cfg_path)
+
+    # --json 模式：直接從現有 JSON 輸出 Word 或進行 Phase 4 處理
     if args.json and not args.input:
         if not os.path.exists(args.json):
             print(f"找不到 JSON：{args.json}")
             return
+
+        json_path = args.json
+        run_dir   = os.path.dirname(json_path)
+
+        with open(json_path, encoding="utf-8") as f:
+            pages = json.load(f)
+
         if args.word:
-            _export_word(args.json, args.output_word, image_base_dir=BASE_DIR)
-        else:
-            print("提示：指定 --json 時請同時加上 --word 輸出 Word 文件。")
+            _export_word(json_path, args.output_word, image_base_dir=BASE_DIR)
+
+        _run_phase4(pages, json_path, run_dir, ai_cfg_path, args)
+
+        if args.review_word is not None:
+            _export_review_word(json_path, args.review_word, run_dir)
+
+        if not args.word and not any([args.classify, args.verify, args.group]) and args.review_word is None:
+            print("提示：指定 --json 時請同時加上 --word / --classify / --verify / --group / --review-word。")
         return
 
     # --input 模式：OCR 提取（+ 可選 Word 輸出）
@@ -139,6 +182,87 @@ def main():
 
     if args.word:
         _export_word(json_path, args.output_word, image_base_dir=BASE_DIR)
+
+    _run_phase4(data, json_path, os.path.dirname(json_path), ai_cfg_path, args)
+
+
+def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
+    """Phase 4：Role 分類 → 內容驗證 → 題目實體聚合。"""
+
+    # Step 1：AI Role Classification
+    if args.classify:
+        print("Phase 4：AI Role 分類中…")
+        from role_classifier import RoleClassifier
+        clf = RoleClassifier(ai_cfg_path)
+        clf.classify_all(pages)
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(pages, f, ensure_ascii=False, indent=4)
+        classified = sum(
+            1 for p in pages for b in p["blocks"] if b.get("role") is not None
+        )
+        needs_review = sum(
+            1 for p in pages for b in p["blocks"] if b.get("needs_review")
+        )
+        print(f"  分類完成：{classified} 個 block 已標注 role，{needs_review} 個需人工審核")
+        print(f"  結果覆寫至：{json_path}")
+
+    # Step 2：Content Verification（選用）
+    if args.verify:
+        print("Phase 4：AI OCR 品質驗證中…")
+        from content_verifier import ContentVerifier
+        vrf = ContentVerifier(ai_cfg_path)
+        vrf.verify_all(pages)
+        report = vrf.build_report(pages)
+        report_path = os.path.join(run_dir, "verification_report.json")
+        with open(report_path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=4)
+        print(f"  驗證完成：{len(report)} 個 block 有 OCR 問題 → {report_path}")
+
+    # Step 2b：OCR 自動修正（選用，需 --input 指定原始 PDF）
+    if args.correct:
+        pdf_path = getattr(args, "input", None)
+        if not pdf_path or not os.path.exists(pdf_path):
+            print("--correct 需要 --input 指定原始 PDF 路徑（且檔案必須存在）")
+        else:
+            print("Phase 4：OCR 自動修正中…")
+            from ocr_corrector import OcrCorrector
+            corrector = OcrCorrector(ai_cfg_path, pdf_path)
+            count = corrector.correct_all(pages)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(pages, f, ensure_ascii=False, indent=4)
+            print(f"  修正完成：{count} 個 block 已寫入 corrected_content → {json_path}")
+
+    # Step 3：Entity Grouping（選用）
+    if args.group:
+        print("Phase 4：題目實體聚合中…")
+        from entity_grouper import EntityGrouper
+        entities = EntityGrouper().group(pages)
+        entity_path = os.path.join(run_dir, "question_entities.json")
+        with open(entity_path, "w", encoding="utf-8") as f:
+            json.dump(entities, f, ensure_ascii=False, indent=4)
+        needs_review = sum(1 for e in entities if e.get("has_review"))
+        print(f"  聚合完成：{len(entities)} 道題目，{needs_review} 道含需審核 block → {entity_path}")
+
+
+def _export_review_word(json_path, output_path, run_dir):
+    """從 question_entities.json 輸出人工審核用 Word。"""
+    from exporter import EntityReviewExporter
+
+    entity_path = os.path.join(run_dir, "question_entities.json")
+    if not os.path.exists(entity_path):
+        print(f"找不到 question_entities.json，請先執行 --group：{entity_path}")
+        return
+
+    if not output_path:
+        base = os.path.splitext(entity_path)[0]
+        output_path = base + "_review.docx"
+
+    print("輸出人工審核 Word 中…")
+    EntityReviewExporter(
+        entity_path,
+        output_path,
+        image_base_dir=os.path.dirname(json_path),
+    ).export()
 
 
 def _export_word(json_path, output_word_path, image_base_dir=None):

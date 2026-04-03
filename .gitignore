@@ -9,6 +9,9 @@ __pycache__/
 *.pyc
 *.pyo
 
+# AI API 設定（含 api_key_env 指向，不入版控）
+ai_config.yaml
+
 # 編輯器與工具設定（本機專屬，不共用）
 .claude/
 .vscode/

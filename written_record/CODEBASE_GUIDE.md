@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
-> 本文件說明目前各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（第三階段，Word 輸出進行中）
+> 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
+> 目前所在分支：`ocr-experiment`（Phase 3 結案，Phase 4 待開始）
 
 ---
 
@@ -11,49 +11,46 @@
 使用者在終端機輸入指令
         │
         ▼
-  main.py  ←── 接收 --input / --json / --word / --layout-config 參數
-        │         （可加 --run-dir 指定輸出場次目錄）
+  main.py  ←── 接收 --input / --json / --word / --layout-config / --classify / --verify / --correct / --group / --review-word
         │
         ├─ [--layout-config] LayoutConfig（layout_config.py）
         │     └─ 解析版型 YAML，提供 section_dividers / filter_ignored / apply_roles
         │
         ▼
-  ExamExtractor（extractor.py）
-        │
-        ├─ Marker PdfConverter + create_model_dict() 載入模型
-        │
-        ├─ 對每一頁執行：
-        │     ├─ layout analysis → block（含 block_type / bbox / html）
-        │     ├─ 遞迴解析 block.children 取得完整文字（_flatten_block）
-        │     ├─ PyMuPDF 補建圖形（_supplement_figures，掃描 PDF 通常 0 補建）
-        │     ├─ [layout_config] filter_ignored() 移除頁首等忽略區域
-        │     ├─ 雙欄排序（sort_blocks，section_dividers 控制哪些 SectionHeader 為分節點）
-        │     ├─ [layout_config] apply_roles() 設定 block role 欄位
-        │     ├─ 圖片截取（_extract_figures，需 --figures 或 --word）
-        │     └─ 圖片與題目關聯（_associate_figures）
-        │
-        └─ 回傳結構化資料（文字 + LaTeX + bbox + role）
+  ExamExtractor（extractor.py）  ← [--input 模式]
+        │  Marker PdfConverter → 遞迴解析 → 雙欄排序 → apply_roles → 圖片截取
+        └─ 輸出 extracted_data.json
         │
         ▼
-  main.py 將結果存成 extracted_data.json
+  [--word] ExamExporter（exporter.py）
+        └─ LaTeX → OMML，圖片嵌入，輸出 extracted_data.docx
         │
-        └─ [--word] ExamExporter（exporter.py）
-                    → LaTeX → OMML，圖片嵌入，題目分組
-                    → 輸出 extracted_data.docx
+        ▼
+  [--classify] RoleClassifier（role_classifier.py）  ← Phase 4
+        │  AI 填入 role（附帶 current_section context）
+        │  覆寫 extracted_data.json
+        │
+        ▼
+  [--verify] ContentVerifier（content_verifier.py）  ← Phase 4（選用）
+        │  AI 偵測 OCR 問題，輸出 verification_report.json
+        │
+        ▼
+  [--correct] OcrCorrector（ocr_corrector.py）  ← Phase 4.5（選用，需 --input）
+        │  Claude Vision 截取 bbox 局部圖，對照 OCR 文字修正
+        │  修正結果寫入 corrected_content，原始 content 保留
+        │
+        ▼
+  [--group] EntityGrouper（entity_grouper.py）  ← Phase 4
+        │  STEM_REGEX 裁決邊界，continuation 合併，輸出 question_entities.json
+        │
+        ▼
+  [--review-word] EntityReviewExporter（exporter.py）  ← Phase 4（選用）
+        └─ 人工審核 Word（含 OCR 問題標注 + corrected_content diff 顯示）
 ```
 
 ---
 
 ## 二、檔案說明
-
-### 專案分支說明
-
-| 分支 | 用途 |
-|------|------|
-| `master` | 穩定版本，存放已驗證的第一階段 CLI 原型（PyMuPDF 文字層） |
-| `ocr-experiment` | 第二階段開發分支：Marker 管線整合，正式可用 |
-
----
 
 ### `src/main.py` — 程式進入點
 
@@ -71,13 +68,19 @@ python src/main.py --json data/output/extracted_data.json --word
 | 參數 | 說明 |
 |------|------|
 | `--input` | PDF 路徑（與 `--json` 二擇一） |
-| `--json` | 直接指定已有 JSON，配合 `--word` 跳過 OCR |
+| `--json` | 直接指定已有 JSON，跳過 OCR |
 | `--figures` | 開啟圖片截取，輸出 PNG 至 `figures/` 子目錄 |
-| `--run-dir` | 測試場次根目錄；自動路由輸出至 `<run-dir>/<pdf檔名>/extracted_data.json` |
-| `--doclayout` | 啟用 DocLayout-YOLO 補建 Figure（需安裝 `doclayout-yolo`，預設關閉） |
-| `--word` | 輸出 Word 文件（`.docx`），自動開啟圖片截取 |
-| `--output-word` | 指定 Word 輸出路徑（預設與 JSON 同目錄，副檔名改為 `.docx`） |
-| `--layout-config` | 版型配置 YAML 路徑（e.g. `layout_configs/NA114.yaml`）；修正排序邏輯並自動標注 role |
+| `--run-dir` | 測試場次根目錄；自動路由輸出至 `<run-dir>/<pdf檔名>/` |
+| `--doclayout` | 啟用 DocLayout-YOLO 補建 Figure |
+| `--word` | 輸出 Word 文件（ExamExporter） |
+| `--output-word` | 指定 Word 輸出路徑 |
+| `--layout-config` | 版型配置 YAML 路徑 |
+| `--classify` | Phase 4：AI role 分類（需 ai_config.yaml） |
+| `--verify` | Phase 4：AI OCR 品質審查，輸出 verification_report.json |
+| `--correct` | Phase 4.5：Claude Vision 自動修正 OCR 問題，寫入 corrected_content（需 --input） |
+| `--group` | Phase 4：規則引擎聚合，輸出 question_entities.json |
+| `--review-word` | Phase 4：輸出人工審核 Word（含 corrected_content diff；不帶路徑則自動命名） |
+| `--ai-config` | AI API 設定 YAML 路徑（預設 `ai_config.yaml`） |
 
 ---
 
@@ -155,6 +158,8 @@ python src/main.py --json data/output/extracted_data.json --word
 | `related_block_index` | — | ✅ | 關聯題目在同頁 `blocks` 陣列中的索引 |
 | `related_content` | — | ✅ | 關聯題目 `content` 前 60 字（供快速人工核查） |
 | `role` | ✅ | ✅ | Phase 4 AI 填入的語意角色（現為 `null`，見下方說明） |
+| `ocr_issues` | — | — | Phase 4 `--verify` 附加的診斷欄位（`issues[]` + `note`） |
+| `corrected_content` | — | — | Phase 4.5 `--correct` 寫入的修正後文字；原始 `content` 保留不動 |
 
 **`role` 欄位預定值（Phase 4 填入）：**
 
@@ -316,9 +321,11 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 
 ### `src/exporter.py` — Word 輸出模組
 
-**第三階段新增（2026-04-01）**：將 `extracted_data.json` 轉為 `.docx` Word 文件。
+**第三階段新增（2026-04-01）**；Phase 4 新增 `EntityReviewExporter`（2026-04-03）。
 
-**核心方法：**
+**類別：**
+
+**`ExamExporter`** — 從 `extracted_data.json` 輸出正式 Word 文件
 
 | 方法 | 說明 |
 |------|------|
@@ -330,29 +337,136 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 | `_add_section_header(doc, content)` | Heading 2 樣式，段前 12pt 空間 |
 | `_add_form(doc, block, keep_next)` | 面積比 ≥ 25% 輸出 Form 塌縮警告，否則正常文字輸出 |
 
+**`EntityReviewExporter`** — 從 `question_entities.json` 輸出人工審核 Word
+
+| 方法 | 說明 |
+|------|------|
+| `export()` | 主入口，依頁分節，逐 entity 渲染 |
+| `_render_entity(doc, e)` | 題號標題 + stem_text + 選項 + 圖片 + OCR 問題紅字備注 + corrected_content diff |
+| `_add_text(doc, content, keep_next, corrected)` | 文字段落；若 `corrected` 與 `content` 不同，輸出【原始】灰色刪除線 + 【修正】綠色粗體 |
+| `_collect_issues(e)` | 蒐集 entity 內所有 block 的 `ocr_issues.note` |
+
 **依賴：**
-- `python-docx`：Word 文件操作
-- `latex2mathml`：LaTeX → MathML 轉換
-- `lxml`：XSLT 處理（MML2OMML.XSL）
-- `assets/MML2OMML.XSL`：Microsoft Office 官方 MathML→OMML XSLT（從 Office 安裝目錄取得）
+- `python-docx`、`latex2mathml`、`lxml`、`assets/MML2OMML.XSL`
 
 **題目完整性保護（keep_with_next）：**
-- 題幹偵測 regex：`^[（(）)\s]*\d+[\.\．]`（匹配 `( )1.`、`1.`、`（1）` 等）
+- 題幹偵測 regex：`^[（(）)\s]*\d+[\.\．]`
 - 每遇到新題幹 → 開啟新群組；SectionHeader → 單獨成組
-- 群組內每個 block（除最後一個）設定 `keep_with_next = True`
 
 ---
 
-### `experiments/ocr_*.py` — OCR 工具實驗腳本（歷史記錄）
+### `src/role_classifier.py` — AI Role 分類（Phase 4）
 
-四個腳本各自對應一種 OCR 工具，第一階段實驗完成後不再主動維護。結果詳見 `written_record/PROJECT_PROGRESS.md`。
+**第四階段新增（2026-04-02，修正 2026-04-03）**
 
-| 腳本 | 工具 | 狀態 |
-|------|------|------|
-| `ocr_pymupdf4llm.py` | pymupdf4llm 1.27.2.2 | ✅ 實驗完成，不適合（無座標，繁簡混淆） |
-| `ocr_paddleocr.py` | PaddleOCR 3.4.0 | ✅ 實驗完成，文字層良好但無 LaTeX |
-| `ocr_marker.py` | Marker 1.10.2 | ✅ 實驗完成，**選定為主力工具** |
-| `ocr_pix2text.py` | Pix2Text 1.1.6 | ✅ 實驗完成，公式品質低於 Marker |
+**類別：** `RoleClassifier(config_path)`
+
+| 方法 | 說明 |
+|------|------|
+| `classify_page(blocks)` | 對一頁 blocks 填入 role；Figure/Equation 直接推斷，其餘送 AI |
+| `classify_all(pages)` | 逐頁呼叫 classify_page，顯示進度 |
+| `_call_api(items)` | 呼叫 Anthropic API，防禦性解析 JSON（擷取 `[...]` 範圍） |
+
+**關鍵設計：**
+- `current_section` 注入：掃描同頁已有 `role="section"` 的 blocks，追蹤當前題型區段，隨每個 block 一起送 AI
+- 解決問題：填充題 / 計算題無 `( )` 格式 → AI 不知所措 → `role: null`；注入 section context 後 AI 正確分類
+- role 值域：`question_stem / option / section / continuation / decoration`（`continuation` 為 Phase 4 新增）
+- `confidence < threshold`（預設 0.7）→ `needs_review = True`
+
+**SYSTEM_PROMPT 關鍵規則：**
+- `question_stem` 必要條件：以阿拉伯數字 + 句點開頭
+- `continuation`：不以題號開頭但語意承接前一題（OCR 碎片）
+- 每個 block 必須有 role，不得回傳 null
+
+---
+
+### `src/entity_grouper.py` — 題目實體聚合（Phase 4）
+
+**第四階段新增（2026-04-02，修正 2026-04-03）**
+
+**類別：** `EntityGrouper()`
+
+**`group(pages)` 方法邏輯：**
+
+```
+對每個 block：
+  section / decoration → 跳過
+  AI 標 question_stem 但不符合 STEM_REGEX → 強制降級為 continuation（雙重驗證）
+  continuation → 文字合併至 current.stem_text，block 存入 continuations[]
+  STEM_REGEX 通過 → 開新題目實體
+  option → 歸入 options[]
+  figure → 歸入 figures[]
+  equation → 歸入 equations[]
+  其他 → 歸入 extra[]
+```
+
+**entity 輸出結構：**
+
+| 欄位 | 說明 |
+|------|------|
+| `question_no` | 從 stem content 解析的題號 |
+| `page` | 題幹所在頁 |
+| `stem` | 原始 block dict（保留 bbox 供溯源） |
+| `stem_text` | 合併 continuation 後的完整題幹文字（Phase 5 SQL 入庫用） |
+| `options` | 選項 blocks |
+| `figures` | 圖片 blocks |
+| `equations` | 公式 blocks |
+| `continuations` | OCR 碎片化接續 blocks（已合併至 stem_text） |
+| `extra` | role=null 未分類 blocks |
+| `has_review` | 任一 block needs_review=True |
+
+---
+
+### `src/content_verifier.py` — AI OCR 品質審查（Phase 4）
+
+**第四階段新增（2026-04-02）**
+
+**類別：** `ContentVerifier(config_path)`
+
+| 方法 | 說明 |
+|------|------|
+| `verify_page(blocks)` | 對一頁 blocks 送 AI 審查，有問題的附加 `ocr_issues` 欄位 |
+| `verify_all(pages)` | 逐頁呼叫，顯示進度 |
+| `build_report(pages)` | 整理有問題的 block 清單，輸出 verification_report.json |
+
+**偵測項目：** `missing_char`（缺字）/ `broken_latex`（LaTeX 殘缺）/ `incomplete_question`（題目截斷）
+
+**不修改 content**，只附加診斷欄位，供人工審閱。
+
+sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(B) ∠` → 應為 `(B) 乙`、負號缺漏。
+
+---
+
+### `src/ocr_corrector.py` — OCR 自動修正（Phase 4.5）
+
+**第四階段新增（2026-04-03）**
+
+**類別：** `OcrCorrector(config_path, pdf_path)`
+
+| 方法 | 說明 |
+|------|------|
+| `correct_all(pages)` | 遍歷所有頁面，對含 `ocr_issues` 的 block 執行修正，回傳修正 block 數量 |
+| `_crop_block(page, bbox)` | 截取 bbox 局部（加 8pt padding，3x 放大），回傳 base64 PNG 字串 |
+| `_call_vision(img_b64, ocr_text, issues)` | 傳送圖片 + OCR 文字給 Claude Vision，回傳修正後文字 |
+
+**設計原則：**
+- 僅處理含 `ocr_issues` 的 block，最小化 API 呼叫
+- 修正結果寫入 `block["corrected_content"]`，原始 `content` 保留不動（供 diff 比對）
+- 每 block 獨立截圖呼叫，提供最精準的視覺 context
+- Vision 模型同 `ai_config.yaml` 指定（`claude-sonnet-4-6` 支援 vision）
+
+**已知系統性問題（待二次驗證解決）：**
+
+| 問題 | 根因 | 計畫解法 |
+|------|------|---------|
+| 孤立字元辨識失敗（`∠` 未修正為 `乙`） | 單 block 截圖無選項上下文 | `--second-verify`：整題圖像重驗（待實作） |
+| 過度修正語意（空白間距 → 推斷負號） | prompt 未限制視覺可確認範圍 | 整題圖像 + 選項並排後可自我校正 |
+
+---
+
+### `experiments/` — OCR 工具實驗腳本（Phase 1 歷史記錄，不再維護）
+
+四種工具（pymupdf4llm / PaddleOCR / Marker / Pix2Text）實驗腳本，結論見 `PROJECT_PROGRESS.md` 第一階段。
 
 ---
 
@@ -385,36 +499,10 @@ rendered = converter(pdf_path)
 
 ## 四、目前的限制
 
-### 功能限制（待後續階段處理）
+### 已知限制（Phase 4 處理）
 
-| 問題 | 狀態 | 解決方式 |
-|------|------|---------|
-| 無法讀取掃描文字 | ✅ 已解決（第二階段） | Marker PdfConverter OCR 管線 |
-| 數學公式變成亂碼 | ✅ 已解決（第二階段） | Marker 輸出標準 LaTeX |
-| 圖片尚未提取 | ✅ 已解決（第二階段） | Marker bbox → PyMuPDF `get_pixmap(clip=)` 截圖 |
-| 文字與圖片未關聯 | ✅ 已解決（第二階段） | `_associate_figures()` 前後鄰近策略 |
-| 有外框考卷 Form 塌縮 | ⚠️ 已知限制 | Marker/Surya 上游模型問題；待評估（OpenCV 預處理 / VLM 救援） |
-| 圖形偵測漏判 | 🔄 改善中 | `--doclayout` 啟用 DocLayout-YOLO 補建（待測試驗證效果） |
-| Table 純文字數字歧義 | ⚠️ 待第三階段處理 | `_html_to_text()` 改為保留 HTML 或插入分隔符 |
-| 無法輸出 Word | ✅ 已解決（第三階段） | `src/exporter.py`，`--word` 參數 |
-| 章節標題夾在題目中間 | ✅ 已解決（第三階段） | `sort_blocks` SectionHeader 強制 full_width |
-| 右欄 SectionHeader 切斷左欄題目 | ✅ 已解決（第三階段） | `section_dividers` 參數 + 版型配置 YAML |
-| 圖片裁切無留白 | ✅ 已解決（第三階段） | `_extract_figures()` 加 8pt padding，clamp 至頁面邊界 |
-
----
-
-## 五、已知的程式碼問題
-
-### ✅ 已修正
-
-| 問題 | 修正方式 |
-|------|---------|
-| `extractor.py` 相對引入衝突導致 `ImportError` | 改為 `from utils import sort_blocks`（絕對引入） |
-| `full_width` 區塊全部排最前，頁面中段標題位置錯亂 | 以 Y 座標切分區段，每段依序輸出左欄 → 右欄 |
-| `is_left_column()` 死碼 | 已刪除 |
-| `visualizer.py` 路徑基準錯誤 | 改用 `BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))` |
-| 缺少 `.gitignore`，虛擬環境被 git 追蹤 | 建立 `.gitignore`，排除 `venv_*/`、`data/output/`、`__pycache__/` |
-| 批次測試各樣本共用同一 JSON 導致資料競爭 | 改用 `--run-dir`，為每份樣本建立獨立輸出目錄 |
-| `image_path` 輸出絕對路徑 | `ExamExtractor` 加入 `image_path_base` 參數，使用 `os.path.relpath()` |
-
-> **學習筆記：** 建立專案的第一步應先建立 `.gitignore`，尤其是有虛擬環境的 Python 專案。判斷標準：**「能重新產生的東西不入版控」**。
+| 問題 | 狀態 | 後續 |
+|------|------|------|
+| 有外框選擇題塌縮為 Form | ⚠️ 上游 Surya 限制 | Phase 4 VLM 截圖補救 |
+| 選項文字遺漏、負號缺失 | ⚠️ Marker OCR 精度 | Phase 4 評估 |
+| 裝飾文字（年班號）仍輸出至 Word | ⚠️ role="decoration" 已標注 | Phase 4 過濾 |

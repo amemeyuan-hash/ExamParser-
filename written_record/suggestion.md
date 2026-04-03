@@ -148,3 +148,153 @@
 
 \*\*針對這套「AI 自動生成配置」的邏輯，你希望我們先討論如何撰寫 Prompt 讓 AI 準確識別標題，還是先思考如何設計 SQL 的資料表結構？\*\*
 
+
+
+
+
+
+
+Gemini 的分析框架基本正確，但有幾個地方需要校正，以及一些它沒有注意到的細節。
+
+
+
+一、對 Gemini 建議的評估
+
+正確的部分：
+
+
+
+「YAML 是程式與程式之間的協議，不是人機介面」— 這個定性準確，目前 YAML 定位錯了
+
+Question Entity Recognition 是最關鍵的缺口，這個 Gemini 說到核心
+
+SQL schema 結構（Questions / Options / Assets / KnowledgeTags）方向正確
+
+需要校正的部分：
+
+
+
+Gemini 建議 Phase 4 的第一步是「AI 自動生成 YAML → 人工確認列表」，但這個設計把 YAML 當成了終點而不是過渡。事實上：
+
+
+
+現在的 layout\_config.yaml 是為了補一個臨時 regression（右欄 SectionHeader 切斷左欄題目）
+
+它不應該成為主流程中一個需要 AI 去維護的永久元件
+
+更好的思路是：Phase 4 AI 直接分析 JSON blocks → 填入 role → 直接分組成題目實體，繞過 YAML 的需要
+
+二、對「自動化程度下降」感受的分析
+
+這個感受準確，但成因可以更精確地描述：
+
+
+
+實際狀況	說明
+
+下降是臨時的	layout\_config.yaml 是為了修 regression 加入的 bridge，不是設計目標
+
+真正的問題是 Phase 3 還缺一層	目前輸出的是「排好順序的 blocks」，但尚未形成「題目實體」
+
+role 欄位是關鍵橋梁	已預留，Phase 4 填入後即可做 entity grouping，不需要 YAML
+
+三、整體階段重新審視
+
+
+
+Phase 1  OCR 工具選定          ✅ 結案
+
+Phase 2  結構化 JSON 輸出       ✅ 結案
+
+Phase 3  Word 輸出              🔄 進行中（剩 image padding + layout\_config 驗證）
+
+─────────────────────────────────────────────────────
+
+Phase 4  role 填入 + 題目實體化  ← 這才是真正的關鍵層
+
+Phase 5  SQL 入庫 + 調用         ← Gemini 說的 SQL 在這裡
+
+Phase 6  會考題本擴展            ← 再後面
+
+Phase 3 真正剩下的事很少：
+
+
+
+驗證 --layout-config 修正題目位移 regression
+
+\_extract\_figures() 加 padding（中優先）
+
+Word 輸出夠用即可進入 Phase 4，不需要追求完美
+
+四、Phase 4 的建議設計（修正 Gemini 版本）
+
+不做「AI 生成 YAML → 人工確認 YAML」，改做：
+
+
+
+
+
+Phase 4 輸入：extracted\_data.json（已有 role=null 的 blocks）
+
+
+
+Step 1：Role Classifier（AI）
+
+&#x20; - 輸入：block content + bbox + block\_type
+
+&#x20; - 輸出：每個 block 的 role 值填入
+
+&#x20;   question\_stem / option / section / decoration / figure / equation
+
+
+
+Step 2：Entity Grouper（規則引擎為主，AI 輔助）
+
+&#x20; - 以 role=question\_stem 為邊界，將 blocks 聚合成「題目實體」
+
+&#x20; - 一個實體 = { stem, options\[], figures\[], equations\[] }
+
+
+
+Step 3：SQL Writer
+
+&#x20; - 實體 → INSERT INTO Questions, Options, Assets
+
+為何 Step 2 用規則引擎而非 AI： 題號 regex（^\[（(）)\\s]\*\\d+\[\\.\\．]）已在 exporter.py 實作，這個邊界規則是確定性的，不需要 AI。AI 的成本應集中在「語義辨識」（role 分類），而不是「結構分組」（規則可處理）。
+
+
+
+YAML 的最終定位： 保留為邊緣案例的 manual override，但不在主流程中。當 AI role 分類出現特殊格式時（如新版型），才需要 YAML 做一次性校正。
+
+
+
+五、關於會考題本
+
+Gemini 點出了最重要的差異：題組題（一段引導文 + 多個子題）。這需要的不只是 layout 調整，而是 entity model 的擴展：
+
+
+
+
+
+目前模型：Question（一題）
+
+擴展模型：QuestionGroup → Question\[] → Option\[]
+
+這個結構在 SQL 設計時就需要納入（parent\_group\_id 外鍵），不然後期改 schema 成本很高。建議 Phase 5 的 SQL schema 設計階段就加入這個欄位，即使一般考卷的 parent\_group\_id 為 null。
+
+
+
+六、作品集角度的建議
+
+轉職作品集最有說服力的展示點，按重要性排列：
+
+
+
+Phase 4 role 分類 + entity grouping — 展示「把 AI 嵌入資料管線」的能力，這是目前業界最熱門的技能
+
+SQL schema 設計 + 入庫 — 展示資料庫設計思維，不需要複雜的 ORM，SQLite + 手寫 SQL 就夠
+
+整體 pipeline 的可觀察性（TEST\_REPORT 這類文件）— 展示你懂得記錄設計決策，這是資深工程師才有的習慣
+
+YAML 機制本身不需要在作品集中特別強調，它是個 workaround，不是亮點。
+

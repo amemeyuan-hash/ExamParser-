@@ -24,11 +24,15 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*核心管線：\*\* `src/extractor.py` 已完成重寫為 \*\*Marker PdfConverter\*\* 管線，遞迴解析、排序、圖片截取與關聯均已實作完成。
+&#x20;  - \*\*目前斷點：\*\* Phase 4.5 進行中（2026-04-03）。Role 分類、OCR 驗證、實體聚合、審核 Word、OCR 自動修正（Vision）均已實作並通過 sample1 驗證。**下一步：引入更多樣本驗證通病 → 二次驗證（`--second-verify`）或 Form 塌縮補救。**
 
-&#x20;  - \*\*目前斷點：\*\* Phase 2 結案。DocLayout-YOLO 補建（`--doclayout`）解決小型幾何圖漏判問題（sample5: 0→17 Figure）。剩餘限制：有外框版型 Form 塌縮（sample2/4）待 Phase 3 前評估。**下一步：Phase 3 LaTeX 轉 Word。**
+&#x20;  - \*\*Phase 4 新增模組：\*\* `src/role_classifier.py`（AI，注入 current_section）/ `src/entity_grouper.py`（規則引擎，STEM_REGEX 雙重驗證）/ `src/content_verifier.py`（AI OCR 審查）/ `src/ocr_corrector.py`（Vision 自動修正）/ `ai_config.yaml`（API 設定）
 
-&#x20;  - \*\*排版邏輯：\*\* 必須複用 `src/utils.py` 中的 `sort\_blocks()` 邏輯處理台灣考卷的雙欄/跨欄位排版。
+&#x20;  - \*\*OCR 修正通病：\*\* (1) 孤立字元無上下文（`∠` 未修正為 `乙`）→ 待整題圖像二次驗證解決；(2) 過度修正語意 → 同上。Review Word 已顯示 diff 供人工判斷。
+
+&#x20;  - \*\*entity 關鍵欄位：\*\* `stem_text`（合併 continuation 後的完整題幹，Phase 5 SQL 用）；`continuations[]`（OCR 碎片溯源）；`corrected_content`（Vision 修正後文字，原始 `content` 保留）
+
+&#x20;  - \*\*排版邏輯：\*\* 複用 `src/utils.py` 的 `sort\_blocks()`；版型由 `layout\_configs/NA114.yaml` 控制。
 
 
 
@@ -46,7 +50,9 @@
 
 \### 階段目標提醒
 
-\- \*\*Phase 2 (Current):\*\* 穩定 Marker 提取流程，輸出結構化 JSON (含 LaTeX, bbox)。
+\- \*\*Phase 1–3：\*\* 結案。OCR 管線、Word 輸出、版型配置均完成。
 
-\- \*\*Phase 3 (Next):\*\* 實作 LaTeX 轉 Word 公式的技術路徑 (MathML/Pandoc)。
+\- \*\*Phase 4 (Current):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Review Word diff 顯示均已實作，sample1 驗證通過（22 題，12 block 修正）。剩餘：引入更多樣本 → 二次驗證（`--second-verify`）+ Form 塌縮補救。
+
+\- \*\*Phase 5 (Next):\*\* SQL 題庫入庫（`question_entities.json` → SQLite）。
 

@@ -7,3 +7,4 @@ python-docx
 latex2mathml
 lxml
 pyyaml
+anthropic

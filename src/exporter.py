@@ -337,6 +337,156 @@ class ExamExporter:
             return json.load(f)
 
 
+# ── 人工審核 Word 輸出 ────────────────────────────────────────────────────────
+
+class EntityReviewExporter:
+    """
+    從 question_entities.json 輸出審核用 Word 文件。
+    每道題目輸出：
+      - 題號標題（含 OCR issues 警告）
+      - 題幹文字（stem_text，已合併 continuation）
+      - 選項列表
+      - 圖片（若有）
+      - 公式（若有）
+      - continuation / extra block 備注
+    供人工核查題目完整性與分類正確性。
+    """
+
+    def __init__(self, entity_json_path, output_path, image_base_dir=None):
+        self.entity_path    = entity_json_path
+        self.output_path    = output_path
+        self.image_base_dir = image_base_dir or os.path.dirname(entity_json_path)
+        self._xslt          = None
+
+    def export(self):
+        with open(self.entity_path, encoding="utf-8") as f:
+            entities = json.load(f)
+
+        doc = Document()
+        section = doc.sections[0]
+        section.page_height = Cm(29.7)
+        section.page_width  = Cm(21.0)
+        for attr in ("top_margin", "bottom_margin", "left_margin", "right_margin"):
+            setattr(section, attr, Cm(2.5))
+        doc.styles["Normal"].font.size = Pt(11)
+
+        prev_page = None
+        for e in entities:
+            # 頁碼分隔標題
+            if e["page"] != prev_page:
+                prev_page = e["page"]
+                ph = doc.add_heading(f"── 第 {e['page']} 頁 ──", level=1)
+                ph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+            self._render_entity(doc, e)
+
+        doc.save(self.output_path)
+        print(f"[EntityReviewExporter] 已輸出：{self.output_path}")
+
+    def _render_entity(self, doc, e):
+        q_no   = e.get("question_no", "?")
+        page   = e.get("page", "?")
+        issues = self._collect_issues(e)
+
+        # ── 題號標題 ──
+        title = f"Q{q_no}"
+        if e.get("continuations"):
+            title += f"  [continuation×{len(e['continuations'])}]"
+        if issues:
+            title += f"  ⚠ OCR問題×{len(issues)}"
+        h = doc.add_heading(title, level=2)
+        h.paragraph_format.space_before = Pt(12)
+        _set_keep_with_next(h)
+
+        # ── 題幹文字（stem_text） ──
+        stem_text = e.get("stem_text") or (e["stem"].get("content") or "")
+        self._add_text(doc, stem_text, keep_next=True,
+                       corrected=e["stem"].get("corrected_content"))
+
+        # ── continuations（可能各自有修正）──
+        for cb in e.get("continuations", []):
+            self._add_text(doc, cb.get("content") or "",
+                           corrected=cb.get("corrected_content"))
+
+        # ── 選項 ──
+        for opt in e.get("options", []):
+            self._add_text(doc, opt.get("content") or "", keep_next=True,
+                           corrected=opt.get("corrected_content"))
+
+        # ── 圖片 ──
+        for fig in e.get("figures", []):
+            img_path = fig.get("image_path")
+            if img_path:
+                full_path = os.path.join(self.image_base_dir, img_path) if not os.path.isabs(img_path) else img_path
+                if os.path.exists(full_path):
+                    p = doc.add_paragraph()
+                    _set_keep_with_next(p)
+                    try:
+                        bbox = fig.get("bbox", [0, 0, 150, 100])
+                        w_pt = min(bbox[2] - bbox[0], 240)
+                        p.add_run().add_picture(full_path, width=Inches(w_pt / 72.0))
+                    except Exception:
+                        p.add_run(f"[圖片載入失敗：{img_path}]")
+
+        # ── 公式 ──
+        for eq in e.get("equations", []):
+            self._add_text(doc, eq.get("content") or "", keep_next=True)
+
+        # ── OCR 問題備注 ──
+        if issues:
+            note_p = doc.add_paragraph()
+            run = note_p.add_run("⚠ OCR問題：" + "；".join(issues))
+            run.font.color.rgb = __import__("docx.shared", fromlist=["RGBColor"]).RGBColor(0xC0, 0x00, 0x00)
+            run.font.size = Pt(9)
+
+        # ── Extra block 備注 ──
+        for ex in e.get("extra", []):
+            note_p = doc.add_paragraph()
+            note_p.add_run(f"[未分類 block：{repr((ex.get('content') or '')[:80])}]").font.size = Pt(9)
+
+        # ── 分隔線 ──
+        doc.add_paragraph("─" * 40).paragraph_format.space_after = Pt(2)
+
+    def _add_text(self, doc, content, keep_next=False, corrected=None):
+        """
+        輸出含 LaTeX 的文字段落（LaTeX 保留純文字，不轉 OMML 以加快速度）。
+        若 corrected 不為 None 且與 content 不同，在主段落下方追加 diff 行：
+          【原始】<content 灰色刪除線>
+          【修正】<corrected 深綠色粗體>
+        """
+        from docx.shared import RGBColor
+        text = re.sub(r'<[^>]+>', '', content or '')
+        text = __import__('html').unescape(text)
+        p = doc.add_paragraph(text)
+        if keep_next:
+            _set_keep_with_next(p)
+
+        if corrected is not None and corrected.strip() != (content or '').strip():
+            orig_p = doc.add_paragraph()
+            orig_run = orig_p.add_run("【原始】 " + text)
+            orig_run.font.color.rgb = RGBColor(0x99, 0x99, 0x99)
+            orig_run.font.strike = True
+            orig_run.font.size = Pt(9)
+
+            corr_text = re.sub(r'<[^>]+>', '', corrected)
+            corr_text = __import__('html').unescape(corr_text)
+            corr_p = doc.add_paragraph()
+            corr_run = corr_p.add_run("【修正】 " + corr_text)
+            corr_run.font.color.rgb = RGBColor(0x00, 0x80, 0x00)
+            corr_run.font.bold = True
+            corr_run.font.size = Pt(9)
+
+    @staticmethod
+    def _collect_issues(e):
+        """蒐集 entity 內所有 block 的 ocr_issues note。"""
+        issues = []
+        for b in [e["stem"]] + e.get("options", []) + e.get("continuations", []):
+            oi = b.get("ocr_issues")
+            if oi and oi.get("note"):
+                issues.append(oi["note"])
+        return issues
+
+
 # ── 段落工具 ──────────────────────────────────────────────────────────────────
 
 def _set_keep_with_next(paragraph):

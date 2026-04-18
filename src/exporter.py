@@ -371,12 +371,22 @@ class EntityReviewExporter:
         doc.styles["Normal"].font.size = Pt(11)
 
         prev_page = None
+        prev_section_label = object()   # sentinel，確保第一個 section 必定觸發
         for e in entities:
-            # 頁碼分隔標題
+            # 頁碼分隔標題（Heading 1）
             if e["page"] != prev_page:
                 prev_page = e["page"]
+                prev_section_label = object()   # 換頁後重置，確保 section header 重印
                 ph = doc.add_heading(f"── 第 {e['page']} 頁 ──", level=1)
                 ph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+            # section 標題（Heading 2）— 有 section_label 且與前一個不同才插入
+            sec_label = e.get("section_label", "")
+            if sec_label and sec_label != prev_section_label:
+                sh = doc.add_heading(sec_label, level=2)
+                sh.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                sh.paragraph_format.space_before = Pt(10)
+                prev_section_label = sec_label
 
             self._render_entity(doc, e)
 

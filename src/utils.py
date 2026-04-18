@@ -1,4 +1,10 @@
 # src/utils.py
+import re
+
+# 答題空白標記（如「【解】」「【答】」），不作為 section 邊界
+_ANSWER_SPACE_PATTERN = re.compile(r'^【.*】$')
+
+
 def sort_blocks(blocks, mid_line, section_dividers=None):
     """
     依照台灣考卷閱讀順序排序：
@@ -60,3 +66,29 @@ def sort_blocks(blocks, mid_line, section_dividers=None):
         result.extend(section_right)
 
     return result
+
+
+def assign_section_ids(pages: list) -> None:
+    """
+    為每個 block 就地加入 section_id（int）和 section_label（str）欄位。
+    以 role=='section' 或 block_type=='SectionHeader' 的 block 作為 section 邊界。
+    冪等操作：多次呼叫結果一致。
+    """
+    section_id = 0
+    section_label = ""
+    for page_obj in pages:
+        for b in page_obj["blocks"]:
+            role = b.get("role")
+            content_str = (b.get("content") or "").strip()
+            # 排除純答題空白標記（如「【解】」「【答】」），不論 role 為何
+            is_answer_space = bool(_ANSWER_SPACE_PATTERN.match(content_str))
+            # role=="section" 明確標記，或 SectionHeader 但排除 continuation 和答題空白標記
+            is_section = (not is_answer_space) and (
+                role == "section" or
+                (b.get("block_type") == "SectionHeader" and role != "continuation")
+            )
+            if is_section:
+                section_id += 1
+                section_label = (b.get("content") or "").strip()
+            b["section_id"] = section_id
+            b["section_label"] = section_label

@@ -24,15 +24,15 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*目前斷點：\*\* Phase 4.5 進行中（2026-04-03）。Role 分類、OCR 驗證、實體聚合、審核 Word、OCR 自動修正（Vision）均已實作並通過 sample1 驗證。**下一步：引入更多樣本驗證通病 → 二次驗證（`--second-verify`）或 Form 塌縮補救。**
+&#x20;  - \*\*目前斷點：\*\* Phase 4.7 完成（2026-04-17）。Section 標記（`assign_section_ids()`）實作完成，review Word 加入 Heading 2 section 分組顯示。**下一步：人工核對 sample2/sample4 review Word（20260417_01 重跑）→ sample5 幾何圖補建 → Phase 5 SQL 入庫規劃。**
 
-&#x20;  - \*\*Phase 4 新增模組：\*\* `src/role_classifier.py`（AI，注入 current_section）/ `src/entity_grouper.py`（規則引擎，STEM_REGEX 雙重驗證）/ `src/content_verifier.py`（AI OCR 審查）/ `src/ocr_corrector.py`（Vision 自動修正）/ `ai_config.yaml`（API 設定）
+&#x20;  - \*\*Phase 4 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
 
-&#x20;  - \*\*OCR 修正通病：\*\* (1) 孤立字元無上下文（`∠` 未修正為 `乙`）→ 待整題圖像二次驗證解決；(2) 過度修正語意 → 同上。Review Word 已顯示 diff 供人工判斷。
+&#x20;  - \*\*`--vision-rebuild` 管線：\*\* PageVisionRebuilder（整頁偵測 + Vision）→ ResultArbiter（cross_compare → 單題截圖 → 批次評鑑）→ 覆寫 question_entities.json。entity 新增 `arbiter` 欄位（`was_divergent / chosen_source / confidence / reasoning`），向下相容 EntityReviewExporter。
 
-&#x20;  - \*\*entity 關鍵欄位：\*\* `stem_text`（合併 continuation 後的完整題幹，Phase 5 SQL 用）；`continuations[]`（OCR 碎片溯源）；`corrected_content`（Vision 修正後文字，原始 `content` 保留）
+&#x20;  - \*\*entity 關鍵欄位：\*\* `stem_text`（合併 continuation 後的完整題幹，Phase 5 SQL 用）；`section_id` / `section_label`（Phase 4.7 新增，Phase 5 composite key 用）；`continuations[]`（OCR 碎片溯源）；`corrected_content`（Vision 修正後文字，原始 `content` 保留）；`arbiter`（Phase 4.6 仲裁結果）
 
-&#x20;  - \*\*排版邏輯：\*\* 複用 `src/utils.py` 的 `sort\_blocks()`；版型由 `layout\_configs/NA114.yaml` 控制。
+&#x20;  - \*\*排版邏輯：\*\* 複用 `src/utils.py` 的 `sort\_blocks()` + `assign\_section\_ids()`；版型由 `layout\_configs/NA114.yaml` 控制（**僅限 NA114 版型，HA114/M 不可套用**）。
 
 
 
@@ -52,7 +52,7 @@
 
 \- \*\*Phase 1–3：\*\* 結案。OCR 管線、Word 輸出、版型配置均完成。
 
-\- \*\*Phase 4 (Current):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Review Word diff 顯示均已實作，sample1 驗證通過（22 題，12 block 修正）。剩餘：引入更多樣本 → 二次驗證（`--second-verify`）+ Form 塌縮補救。
+\- \*\*Phase 4 (進行中 — Phase 4.7 完成):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Form 塌縮補救（`--rescue-forms`）、多源交叉驗證（`--vision-rebuild`）、Section 標記（`assign_section_ids()`）均已實作。sample1（22 題）、sample2 HA114（10 題，8 道仲裁修復，信心度 0.93–0.97）驗證通過。殘留：ResultArbiter key 需改為 (section_id, question_no)。
 
-\- \*\*Phase 5 (Next):\*\* SQL 題庫入庫（`question_entities.json` → SQLite）。
+\- \*\*Phase 5 (Next):\*\* SQL 題庫入庫（`question_entities.json` → SQLite）。先決條件：人工核對 sample2/sample4 review Word + sample5 幾何圖補建（`--doclayout`）。
 

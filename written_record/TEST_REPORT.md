@@ -389,6 +389,256 @@ OCR 層問題（歲、負號）留待 Phase 4 VLM 補救評估，不在 Phase 3 
 
 ---
 
+## 場次 #8 — Phase 4 多樣本 AI 管線驗證（2026-04-13）
+
+| 項目 | 內容 |
+|------|------|
+| 測試目標 | 驗證 Role 分類、OCR 品質審查、Vision 自動修正、題目聚合四個 Phase 4 模組在 4 份異版本樣本上的穩定性與通病分析 |
+| 測試樣本 | sample2(HA114)、sample3(KA114)、sample4(M)、sample5(NA114figure) |
+| OCR 來源 | 沿用 20260330_01 場次已有 extracted_data.json（跳過 Marker 重跑） |
+| 測試環境 | venv_marker / Python 3.11.9 / claude-sonnet-4-6 Vision API |
+| 管線指令 | `--json <path> --input <pdf> --classify --verify --correct --group --review-word` |
+| 輸出目錄 | `data/output/runs/20260413_01/<樣本名>/` |
+| 程式改動 | `src/main.py`：`--json + --input` 並用時跳過 OCR，`--input` 僅保留給 `--correct` PDF 截圖用 |
+
+### 各樣本 Phase 4 統計
+
+| 樣本 | 版本 | Blocks | Role 分類完成 | needs_review | OCR 問題 blocks | corrected_content | 題目實體 |
+|------|------|--------|-------------|--------------|----------------|-------------------|---------|
+| sample2(HA114) | HA114 | 18 | 18 | 1 | 8 | 8 | 9 |
+| sample3(KA114) | KA114 | 65 | 65 | 0 | 16 | 16 | 18 |
+| sample4(M) | M 版 | 18 | 18 | 0 | 7 | 7 | 9 |
+| sample5(NA114figure) | NA114 | 74 | 74 | 0 | 16 | 16 | 22 |
+
+### OCR 問題類型分布（跨樣本）
+
+| 問題類型 | sample2 | sample3 | sample4 | sample5 | 合計 | 說明 |
+|---------|---------|---------|---------|---------|------|------|
+| `incomplete_question` | 6 | 10 | 5 | 11 | **32** | 題幹被截斷（最常見） |
+| `missing_char` | 5 | 9 | 5 | 9 | **28** | 缺字（負號、符號、漢字） |
+| `broken_latex` | 3 | 3 | 3 | 4 | **13** | LaTeX 語法殘缺 |
+
+> 三種問題均在所有 4 份樣本普遍出現，確認為系統性通病（非單一版型問題）。
+
+### Role 分類結果
+
+| 樣本 | question_stem | option | continuation | section | decoration | figure | equation |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| sample2(HA114) | 10 | 0 | 2 | 3 | 3 | — | — |
+| sample3(KA114) | 18 | 26 | 13 | 4 | 2 | 2 | — |
+| sample4(M) | 10 | 0 | 2 | 3 | 3 | — | — |
+| sample5(NA114figure) | 22 | 37 | 8 | 3 | 1 | — | 3 |
+
+**sample2/4 無 option：** Form 塌縮造成選項全部被 Marker 包入 Form block，AI 無法從中解出獨立選項。
+
+### 修正品質範例（sample3 KA114）
+
+| 類別 | 原始 OCR | Vision 修正後 |
+|------|---------|-------------|
+| 缺失運算符 | `5x  y  5`（選項） | `5x−y−5` |
+| 缺失運算符 | `(D) 5x + 3y  1` | `(D) 5x+3y−1` |
+| LaTeX 格式化 | `(A) a = 5(B) b = 9(C) c = -7` | `(A) $a=5$ (B) $b=9$ (C) $c=-7$` |
+| 標點修正 | `已知姿姿買 2 雙...付了 315 元;` | `已知姿姿買 2 雙...付了 315 元；` |
+
+### 異常記錄
+
+| 樣本 | 問題 | 根因 | 影響 |
+|------|------|------|------|
+| sample2/4 | option role 全部缺失（0 個） | Form 塌縮 → 選項無獨立 block | 題目實體無選項（9 題各 0 選項），可讀性差 |
+| sample5 | Figure blocks = 0 | 本場次使用 20260330_01 OCR（未跑 --doclayout）| 幾何圖缺失；需補跑 --doclayout 版本 |
+| sample2/4 | needs_review = 1（sample2）| Form block 含多題合一，AI 信心較低 | 可接受，題幹仍正確分類 |
+
+### 通病確認（跨 4 樣本）
+
+| 通病 | 首次發現 | 本場次確認 | 優先級 |
+|------|---------|----------|--------|
+| `incomplete_question`（題幹截斷） | sample1（場次 #8b） | 全 4 份（32 次） | 🔴 高 |
+| `missing_char`（缺字/符號） | sample1 | 全 4 份（28 次） | 🔴 高 |
+| `broken_latex`（LaTeX 殘缺） | sample1 | 全 4 份（13 次） | 🟡 中 |
+| Form 塌縮導致選項遺失 | sample2/4（場次 #1） | 再次確認 | 🔴 高（未修正） |
+| Vision 修正 `∠` → `乙` 失敗 | sample1（場次 #8b） | 待驗證其他樣本 | 🟡 中 |
+
+### 場次結論
+
+**Phase 4 管線在 4 份異版本樣本上穩定運作，Role 分類全數完成（0 null block）。**
+
+- **修正率：** corrected_content = OCR 問題 block 數（100%），每份樣本均完整修正
+- **needs_review = 0（3/4 份）：** AI 信心普遍高，不需額外人工篩查
+- **系統性通病確認：** `incomplete_question` / `missing_char` / `broken_latex` 跨 4 份版本一致出現，支持引入二次驗證（`--second-verify`）
+
+**待處理問題（依優先級）：**
+
+1. **Form 塌縮（sample2/4）：** 需 VLM 整 Form 圖像直接輸出題目 JSON
+2. **sample5 幾何圖缺失：** 補跑 `--input sample5 --doclayout` 重建 Figure blocks
+3. **`--second-verify` 實作：** 以整題圖像重驗孤立字元錯誤（`∠/乙` 等）
+
+---
+
+---
+
+## 場次 #9 — Form 補救 + 雙欄交叉驗證 + Vision 信心度評鑑（2026-04-13 / 2026-04-14）
+
+| 項目 | 內容 |
+|------|------|
+| 測試目標 | 解決 sample2(HA114) 雙欄版型 OCR block 結構錯誤（右欄 Q6–Q10 選項塞入題幹）；驗證多源交叉驗證 + AI 信心度評鑑管線 |
+| 測試樣本 | sample2(HA114)、sample4(M) |
+| 輸出目錄 | `data/output/runs/20260413_02/`（Form rescue 路徑錯誤）、`20260413_03/`（修正後）、`20260413_04/`（全新 OCR） |
+| 測試環境 | venv_marker / Python 3.11.9 / claude-sonnet-4-6 Vision API |
+| 程式改動 | 新增 `src/form_rescuer.py`、`src/page_vision_rebuilder.py`、`src/result_arbiter.py`；修改 `src/main.py`（`--rescue-forms`、`--vision-rebuild` flag） |
+
+### 場次進展紀要
+
+#### 20260413_02（Form rescue，路徑錯誤）
+
+- Form rescue 實作完成，但 `--json + --input` 路徑對調：sample2 JSON 配到 sample4 PDF，sample4 JSON 配到 sample2 PDF
+- 結果混砸：sample2 目錄解析出聯立方程式（sample4 的題目），sample4 目錄解析出幾何（sample2 的題目）
+- **根本原因**：先前歷史上 sample4 的 OCR 本身就使用了 sample2 的 JSON（同一份），加上截圖 PDF 對調，雙重錯誤
+
+#### 20260413_03（修正路徑，sample4 仍是舊 OCR）
+
+- sample2：沿用 20260413_01 正確 JSON + sample2.pdf → Form rescue 正確（聯立方程式）
+- sample4：全新 Marker OCR + sample4.pdf → Form rescue 正確（幾何角度）
+- **仍有混砸**：sample4 填充題/計算題與 sample2 完全相同，確認 sample4 在所有歷史場次的 OCR JSON 都是錯的（使用了 sample2 資料）
+
+#### 20260413_04（全新 OCR，正確基線）
+
+- sample2、sample4 均從零重跑 Marker OCR，JSON 來源徹底獨立
+- **sample2 問題確認**：新 OCR 共 73 blocks，Marker 不再塌縮為 Form（直接分塊），但右欄 Q6–Q10 的選項被塞進 `question_stem` content 字串（block 結構問題）
+- sample4：18 blocks → Form rescue → 68 blocks，10 題各 4 選項，全部正確
+
+### Vision 重建效果（sample2，場次 20260413_04 + `--vision-rebuild`）
+
+| 題目 | 修復前狀態 | 修復後 opts | 仲裁來源 | 信心度 |
+|------|-----------|------------|---------|--------|
+| Q1, Q3 | 4 opts（正常） | 4 opts | ocr_original | 1.0 |
+| Q2 | 2 opts（(A)(B) 兩選項合一） | 4 opts | vision_question | 0.95 |
+| Q4 | 4 opts（正常） | 4 opts | ocr_original | 1.0 |
+| Q5 | 3 opts（(C) 缺失） | 4 opts | vision_question | 0.97 |
+| **Q6** | **0 opts（選項全在 stem 裡）** | **4 opts** | vision_question | 0.96 |
+| **Q7** | **0 opts（選項全在 stem 裡，係數誤辨）** | **4 opts** | vision_question | 0.97 |
+| **Q8** | **0 opts（選項全在 stem 裡）** | **4 opts** | vision_question | 0.97 |
+| Q9 | 0 opts（無 option block） | 4 opts | vision_page | 0.93 |
+| Q10 | 0 opts（無 option block） | 4 opts | vision_page | 0.93 |
+| 其餘 13 題 | OCR 與 Vision 一致 | — | — | 1.0 |
+
+**交叉比對結果：** 14 題一致（直接保留），8 題進入仲裁 → 全部成功修復，0 題信心度 < 0.8
+
+### 管線 API 呼叫次數（sample2，20260413_04 + `--vision-rebuild`）
+
+| 步驟 | 類型 | 次數 |
+|------|------|------|
+| `--verify` 品質審查 | 文字 API | 2（分批，共 73 blocks） |
+| `--correct` OCR 修正 | Vision API | 21（21 個有 issues 的 block） |
+| `--vision-rebuild` 整頁 Vision | Vision API | 1（page 1 觸發，page 2 未觸發） |
+| `--vision-rebuild` 單題 Vision | Vision API | 8（8 道 divergent 題目） |
+| `--vision-rebuild` 信心度評鑑 | 文字 API | 2（8 題 ÷ 5 = 2 批） |
+| **合計** | | **34 次** |
+
+### 新增模組驗證
+
+| 模組 | 功能驗證 | 結果 |
+|------|---------|------|
+| `PageVisionRebuilder._should_rebuild_page()` | page 1 觸發（Q6–Q10 options 空 + "(A)" 在 stem）；page 2 未觸發（填充/計算題無選項正常）| ✅ |
+| `ResultArbiter._cross_compare()` | 14 consistent，8 divergent（含 options 空強制 divergent）| ✅ |
+| `ResultArbiter._crop_question_region()` | Q6–Q10 的 stem bbox 包含全部選項文字視覺範圍，截圖完整 | ✅ |
+| `ResultArbiter._batch_confidence_eval()` | 8 題分 2 批，JSON 解析正確，每題均含 chosen_source / final_options | ✅ |
+| `_build_final_entity()` | stem_text 更新、options 重建為合成 blocks（source="vision_rebuilt"）、arbiter 欄位附加 | ✅ |
+
+### 確認的系統性問題（本場次新增）
+
+| 問題 | 現象 | 根因 | 解決方案 |
+|------|------|------|---------|
+| 雙欄版型 block 結構錯誤 | 右欄選項塞入 `question_stem` content | Marker 雙欄分塊不完整 | `--vision-rebuild` ✅ 解決 |
+| 歷史 OCR 資料混砸 | sample4 所有歷史場次 JSON = sample2 | 初次 OCR 指令路徑錯誤 | 20260413_04 全新 OCR ✅ 修正 |
+
+### 場次結論
+
+**Phase 4.6 `--vision-rebuild` 成功解決雙欄版型選項結構問題。**
+
+- OCR block 結構問題（非文字問題）正式可透過 Vision 重建解決
+- 整頁 Vision + 單題 Vision 分層截圖的策略有效：整頁提供題號定位，單題截圖提供精確選項內容
+- 8/8 divergent 題目全部成功修復，信心度 0.93–0.97
+- `arbiter` 欄位已附加，可追溯每題的修復來源與信心度
+
+**待確認（需人工開啟 review Word 核對）：**
+- Q9/Q10 的 vision_page 版本題幹是否含完整解題說明文字
+- 修復後選項中的 LaTeX 格式是否正確（需與原卷對照）
+
+---
+
+---
+
+## 場次 #10 — Section 標記 + 多 section 同號題目分組驗證（2026-04-17）
+
+| 項目 | 內容 |
+|------|------|
+| 測試目標 | 驗證 Phase 4.7 `assign_section_ids()` 實作；確認 review Word 中不同 section 的題目是否正確分組顯示；調查 sample2 大量重複標題、sample4 大量題目缺失的根因 |
+| 測試樣本 | sample2(HA114)、sample4(M) |
+| 輸出目錄 | `data/output/runs/20260417_01/<樣本名>/` |
+| 測試環境 | venv_marker / Python 3.11.9 / claude-sonnet-4-6 Vision API |
+| 程式改動 | 新增 `assign_section_ids()` at `src/utils.py`；修改 `src/extractor.py`、`src/entity_grouper.py`、`src/exporter.py` |
+
+### 問題調查紀要
+
+#### 問題一：sample2 review Word 大量重複標題
+
+**現象**：review Word 出現 10+ 個 Heading 2，幾乎每題都觸發新的 section header。
+
+**根因**：
+1. **`--layout-config layout_configs/NA114.yaml` 套用至 HA114 格式**：`y_max=45` 過濾誤刪 y<45 的合法內容，包含「二、非選擇題-填充」標題（y=31）和填充 Q3「阿琪...」（y=35）
+2. **`【解】` 被視為 section 邊界**：計算題的「【解】」標記被 AI 填入 `role="section"`，導致每個解答段落都觸發 section_id 遞增，後續 block 誤標新 section
+
+**修正**：
+- sample2 重跑不加 `--layout-config`
+- `utils.py` 加入 `_ANSWER_SPACE_PATTERN = re.compile(r'^【.*】')` 排除答題空白標記
+
+#### 問題二：sample4 大量題目缺失
+
+**現象**：question_entities.json 只有 9 題，但 sample4(M) 應有 10 道選擇題。
+
+**根因**：重跑時未加 `--rescue-forms`。M 版選擇題（外框版型）整區塌縮為單一 Form block，EntityGrouper 無法從 Form block 中解出獨立題目。
+
+**修正**：sample4 重跑加 `--rescue-forms`
+
+### 正確重跑指令（已提供，待使用者執行）
+
+```bash
+# sample2(HA114)：不加 --layout-config，加 --rescue-forms
+python src/main.py \
+  --input data/input/sample2(HA114).pdf \
+  --run-dir data/output/runs/20260417_01 \
+  --rescue-forms --classify --verify --correct --group --review-word
+
+# sample4(M)：不加 --layout-config，加 --rescue-forms
+python src/main.py \
+  --input data/input/sample4(M).pdf \
+  --run-dir data/output/runs/20260417_01 \
+  --rescue-forms --classify --verify --correct --group --review-word
+```
+
+### Phase 4.7 修改驗證
+
+| 修改項目 | 預期行為 | 驗證狀態 |
+|---------|---------|---------|
+| `_ANSWER_SPACE_PATTERN` 排除【解】等標記 | 【解】不再觸發 section_id 遞增 | ✅ 程式碼已修正 |
+| `assign_section_ids()` 呼叫於 extractor.py | extracted_data.json 每個 block 含 section_id / section_label | ✅ 程式碼已修正 |
+| entity dict 加 section_id / section_label | question_entities.json 每個 entity 含 section_id / section_label | ✅ 程式碼已修正 |
+| EntityReviewExporter Heading 2 渲染 | review Word 在不同 section 前插入 Heading 2 | ✅ 程式碼已修正 |
+| NA114.yaml 不套用至 HA114 / M 版 | y_max=45 不過濾 HA114 合法內容 | ✅ 執行指令不加 --layout-config |
+
+### 殘留問題（架構性，本場次確認）
+
+| 問題 | 說明 |
+|------|------|
+| 精熟 Q1–Q5 歸入三計算 section | HA114 p.2 右欄精熟題（y=439–）在 sort_blocks 輸出中排在計算題（y=501）前，但 assign_section_ids 線性掃描將精熟 Q1–Q5 歸入計算題 section（因精熟 SectionHeader y=439 小於計算題 SectionHeader y=501，前者先被掃到） |
+| ResultArbiter (page, question_no) key 不含 section | 同頁同號題目（填充 Q1 / 計算 Q1 / 精熟 Q1）共享相同 key，cross_compare 時會互相干擾排序 |
+
+### 場次結論
+
+Phase 4.7 section 標記核心邏輯已實作並修正初期 bug（【解】誤判、舊版 JSON 向後相容）。NA114.yaml 版型混用問題、`--rescue-forms` 遺漏均已定位根因並提供正確執行指令。殘留架構性問題（sort_blocks 空間排序 → 精熟題 section 誤歸）已記錄，需語意分欄才能根治。
+
+---
+
 <!-- 新增場次時複製以下模板 -->
 <!--
 ## 場次 #N — 標題（YYYY-MM-DD）

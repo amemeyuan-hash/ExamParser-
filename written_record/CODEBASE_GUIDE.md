@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 3 結案，Phase 4 待開始）
+> 目前所在分支：`ocr-experiment`（Phase 4.7，2026-04-17）
 
 ---
 
@@ -11,13 +11,15 @@
 使用者在終端機輸入指令
         │
         ▼
-  main.py  ←── 接收 --input / --json / --word / --layout-config / --classify / --verify / --correct / --group / --review-word
+  main.py  ←── 接收 --input / --json / --word / --layout-config /
+                        --classify / --verify / --correct / --rescue-forms /
+                        --group / --vision-rebuild / --review-word
         │
         ├─ [--layout-config] LayoutConfig（layout_config.py）
         │     └─ 解析版型 YAML，提供 section_dividers / filter_ignored / apply_roles
         │
         ▼
-  ExamExtractor（extractor.py）  ← [--input 模式]
+  ExamExtractor（extractor.py）  ← [--input 模式；--json 時跳過]
         │  Marker PdfConverter → 遞迴解析 → 雙欄排序 → apply_roles → 圖片截取
         └─ 輸出 extracted_data.json
         │
@@ -26,27 +28,76 @@
         └─ LaTeX → OMML，圖片嵌入，輸出 extracted_data.docx
         │
         ▼
-  [--classify] RoleClassifier（role_classifier.py）  ← Phase 4
-        │  AI 填入 role（附帶 current_section context）
-        │  覆寫 extracted_data.json
+  ── Phase 4 管線（_run_phase4） ──────────────────────────────────────
         │
-        ▼
-  [--verify] ContentVerifier（content_verifier.py）  ← Phase 4（選用）
-        │  AI 偵測 OCR 問題，輸出 verification_report.json
+        ├─ Step 0  [--rescue-forms] FormRescuer（form_rescuer.py）
+        │     偵測 Form block 面積比 ≥ 25% → 整塊截圖 → Claude Vision → 展開合成 blocks
+        │     （需 --input PDF；修改 extracted_data.json in-place）
         │
-        ▼
-  [--correct] OcrCorrector（ocr_corrector.py）  ← Phase 4.5（選用，需 --input）
-        │  Claude Vision 截取 bbox 局部圖，對照 OCR 文字修正
-        │  修正結果寫入 corrected_content，原始 content 保留
+        ├─ Step 1  [--classify] RoleClassifier（role_classifier.py）
+        │     AI 填入 role（附帶 current_section context）
+        │     覆寫 extracted_data.json
         │
-        ▼
-  [--group] EntityGrouper（entity_grouper.py）  ← Phase 4
-        │  STEM_REGEX 裁決邊界，continuation 合併，輸出 question_entities.json
+        ├─ Step 2  [--verify] ContentVerifier（content_verifier.py）
+        │     AI 偵測 OCR 問題，輸出 verification_report.json
         │
-        ▼
-  [--review-word] EntityReviewExporter（exporter.py）  ← Phase 4（選用）
-        └─ 人工審核 Word（含 OCR 問題標注 + corrected_content diff 顯示）
+        ├─ Step 2b [--correct] OcrCorrector（ocr_corrector.py）
+        │     Claude Vision 截取 bbox 局部圖，對照 OCR 文字修正
+        │     修正結果寫入 corrected_content，原始 content 保留
+        │     （需 --input PDF）
+        │
+        ├─ Step 3  [--group] EntityGrouper（entity_grouper.py）
+        │     STEM_REGEX 裁決邊界，continuation 合併
+        │     輸出 question_entities.json（初版）
+        │
+        ├─ Step 4  [--vision-rebuild] ← Phase 4.6（新）
+        │     │
+        │     ├─ PageVisionRebuilder（page_vision_rebuilder.py）
+        │     │     偵測問題頁（incomplete_question 比例 / options 空但有 "(A)"）
+        │     │     整頁 2x 截圖 → Claude Vision → 結構化題目 JSON
+        │     │
+        │     └─ ResultArbiter（result_arbiter.py）
+        │           cross_compare：OCR entities × Vision pages → consistent / divergent
+        │           對 divergent 題目：題目區域 3x 截圖 → Vision 單題重建
+        │           批次文字 API 信心度評鑑（每批 ≤5 題）→ chosen_source / confidence
+        │           entity 新增 arbiter 欄位；confidence < 0.8 → has_review = True
+        │           覆寫 question_entities.json（最終版）
+        │           （需 --input PDF；需先執行 --group）
+        │
+        └─ [--review-word] EntityReviewExporter（exporter.py）
+              人工審核 Word（含 OCR 問題標注 + corrected_content diff 顯示）
+  ─────────────────────────────────────────────────────────────────────
 ```
+
+**常用執行指令：**
+
+```bash
+# 完整管線（新 OCR + Phase 4 全流程含 vision-rebuild）
+python src/main.py --input data/input/sample.pdf \
+  --run-dir data/output/runs/20260417_01 \
+  --rescue-forms --classify --verify --correct --group --vision-rebuild --review-word
+
+# NA114 版型（有 layout-config）
+python src/main.py --input data/input/sample1(NA114).pdf \
+  --run-dir data/output/runs/20260417_01 \
+  --layout-config layout_configs/NA114.yaml \
+  --classify --verify --correct --group --review-word
+
+# HA114 / M 版型（有外框選擇題，需 --rescue-forms；不加 --layout-config）
+python src/main.py --input data/input/sample2(HA114).pdf \
+  --run-dir data/output/runs/20260417_01 \
+  --rescue-forms --classify --verify --correct --group --vision-rebuild --review-word
+
+# 沿用既有 JSON，執行 Phase 4 group + review-word（不重跑 OCR 或 AI）
+python src/main.py \
+  --json data/output/runs/20260417_01/sample2(HA114)/extracted_data.json \
+  --input data/input/sample2(HA114).pdf \
+  --group --review-word
+```
+
+> **注意：`--layout-config` 的版型 YAML 必須與樣本版型匹配。**
+> `NA114.yaml` 的 `ignore_regions.y_max=45` 僅適用於 NA114 版（頁首 y=43）；
+> 若套用至 HA114 或 M 版，y=31~43 的合法內容（如「二、非選擇題-填充」標題）會被誤刪。
 
 ---
 
@@ -59,7 +110,16 @@
 **CLI 參數：**
 
 ```bash
-python src/main.py --input data/input/sample.pdf
+# 完整 OCR + Phase 4 管線
+python src/main.py --input data/input/sample.pdf --classify --verify --correct --group --review-word
+
+# 沿用既有 JSON（跳過 Marker 重跑），--input 僅供 --correct 截圖用
+python src/main.py \
+  --json data/output/runs/20260413_01/sample2(HA114)/extracted_data.json \
+  --input data/input/sample2(HA114).pdf \
+  --classify --verify --correct --group --review-word
+
+# 僅跑 OCR + Word 輸出
 python src/main.py --input data/input/sample.pdf --word
 python src/main.py --input data/input/sample.pdf --run-dir data/output/runs/20260331_01
 python src/main.py --json data/output/extracted_data.json --word
@@ -67,18 +127,20 @@ python src/main.py --json data/output/extracted_data.json --word
 
 | 參數 | 說明 |
 |------|------|
-| `--input` | PDF 路徑（與 `--json` 二擇一） |
-| `--json` | 直接指定已有 JSON，跳過 OCR |
+| `--input` | PDF 路徑。單獨使用時執行 Marker OCR；與 `--json` 並用時**跳過 OCR**，僅供 `--correct` 截圖使用 |
+| `--json` | 直接指定已有 JSON，跳過 OCR；可與 `--input` 並用（`--input` 此時僅為截圖來源） |
 | `--figures` | 開啟圖片截取，輸出 PNG 至 `figures/` 子目錄 |
 | `--run-dir` | 測試場次根目錄；自動路由輸出至 `<run-dir>/<pdf檔名>/` |
 | `--doclayout` | 啟用 DocLayout-YOLO 補建 Figure |
 | `--word` | 輸出 Word 文件（ExamExporter） |
 | `--output-word` | 指定 Word 輸出路徑 |
 | `--layout-config` | 版型配置 YAML 路徑 |
+| `--rescue-forms` | Phase 4：Form 塌縮補救，面積比 ≥ 25% 的 Form block 整塊截圖送 Vision 展開（需 `--input` PDF） |
 | `--classify` | Phase 4：AI role 分類（需 ai_config.yaml） |
 | `--verify` | Phase 4：AI OCR 品質審查，輸出 verification_report.json |
-| `--correct` | Phase 4.5：Claude Vision 自動修正 OCR 問題，寫入 corrected_content（需 --input） |
-| `--group` | Phase 4：規則引擎聚合，輸出 question_entities.json |
+| `--correct` | Phase 4.5：Claude Vision 自動修正 OCR 問題，寫入 corrected_content（需提供 PDF 路徑，可透過 `--input` 或 `--json + --input`） |
+| `--group` | Phase 4：規則引擎聚合，輸出 question_entities.json（初版） |
+| `--vision-rebuild` | Phase 4.6：整頁 Vision 重建 + 多源交叉驗證 + AI 信心度評鑑（需 `--input` PDF + 先執行 `--group`） |
 | `--review-word` | Phase 4：輸出人工審核 Word（含 corrected_content diff；不帶路徑則自動命名） |
 | `--ai-config` | AI API 設定 YAML 路徑（預設 `ai_config.yaml`） |
 
@@ -219,14 +281,15 @@ python src/visualizer.py --input data/input/sample3.pdf --run-dir data/output/ru
 
 ---
 
-### `src/utils.py` — 雙欄排序工具
+### `src/utils.py` — 雙欄排序 + Section 標記工具
 
-**功能：** 解決台灣考卷雙欄排版問題。直接讀取 PDF 文字流，左欄第一行會和右欄第一行交錯，閱讀順序會錯亂。此函式將區塊重新分類排序。
+**功能：** 解決台灣考卷雙欄排版問題。直接讀取 PDF 文字流，左欄第一行會和右欄第一行交錯，閱讀順序會錯亂。此函式將區塊重新分類排序。另提供 `assign_section_ids()` 為每個 block 加入 section 索引。
 
 **函式簽名：**
 
 ```python
 sort_blocks(blocks, mid_line, section_dividers=None)
+assign_section_ids(pages: list) -> None
 ```
 
 **`section_dividers` 參數：**
@@ -256,6 +319,33 @@ sort_blocks(blocks, mid_line, section_dividers=None)
 - B+A 修正：同上（所有 SectionHeader = full_width），解決章節標題夾在題目中間的問題
 - 版型配置修正：改為 `section_dividers` 控制，避免「右欄 SectionHeader 切斷左欄題目」regression。
   NA114 範例：`三、計算題`（y=362，右欄）若成為分節點，會把左欄 Q5-Q8（y=463..828）推到計算題後面；使用空 `section_dividers` 後，自然左欄 → 右欄的順序即正確。
+
+---
+
+**`assign_section_ids(pages)` — Section 標記（Phase 4.7 新增，2026-04-17）：**
+
+掃描 pages 中所有已排序 block，維護全域遞增計數器，就地（in-place）為每個 block 加入 `section_id`（int）和 `section_label`（str）欄位。
+
+**Section 邊界偵測規則：**
+
+| 條件 | 是否為 section 邊界 |
+|------|-------------------|
+| `block["role"] == "section"` | ✅ 是 |
+| `block["block_type"] == "SectionHeader"` 且 `role != "continuation"` | ✅ 是 |
+| content 符合 `^【.*】`（如「【解】」「【答】」） | ❌ 否（排除答題空白標記） |
+
+**設計特點：**
+- **冪等**：多次呼叫結果一致（已有 section_id 的 block 會被覆寫為相同值）
+- **向後相容**：舊版 extracted_data.json（無 section_id）可在 `entity_grouper.group()` 開頭補算
+- **雙管道偵測**：同時檢測 `role` 和 `block_type`，無論是否跑過 `--classify` 都能正確標記
+
+**呼叫位置：**
+1. `extractor.py`：`extract_raw_data()` 末尾（extracted_data.json 直接帶 section_id）
+2. `entity_grouper.py`：`group()` 開頭（向後相容舊版 JSON）
+
+**殘留限制：**
+sort_blocks 採「左欄全部 → 右欄全部」輸出（NA114 yaml 的 `section_dividers: []`）。若右欄有獨立 section 且其 Y 座標落在左欄某 section 邊界之後，assign_section_ids 的線性掃描會將右欄 blocks 誤歸入左欄的 section。
+例：HA114 p.2 右欄「(B) 學力精熟題」（y=439）的 Q1–Q5 在排序後出現在左欄「三、計算題」（y=501）之前，會被標為計算題的 section（y 軸先於計算題）。此問題屬 sort_blocks 空間排序架構性限制，需改用語意分欄方能根治。
 
 **視覺化範例：**
 
@@ -341,10 +431,16 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 
 | 方法 | 說明 |
 |------|------|
-| `export()` | 主入口，依頁分節，逐 entity 渲染 |
+| `export()` | 主入口；依頁插入 Heading 1，依 section_label 變更插入 Heading 2，逐 entity 渲染 |
 | `_render_entity(doc, e)` | 題號標題 + stem_text + 選項 + 圖片 + OCR 問題紅字備注 + corrected_content diff |
 | `_add_text(doc, content, keep_next, corrected)` | 文字段落；若 `corrected` 與 `content` 不同，輸出【原始】灰色刪除線 + 【修正】綠色粗體 |
 | `_collect_issues(e)` | 蒐集 entity 內所有 block 的 `ocr_issues.note` |
+
+**section header 渲染邏輯：**
+- 每個新頁面插入 Heading 1（`── 第 N 頁 ──`，置中）
+- 換頁後 section_label sentinel 重置，確保新頁開頭重印 section header
+- entity 的 `section_label` 非空且與前一個不同時，插入 Heading 2（靠左）
+- 同名 section 跨頁：換頁後視為新 section，Heading 2 重複輸出（方便人工核對）
 
 **依賴：**
 - `python-docx`、`latex2mathml`、`lxml`、`assets/MML2OMML.XSL`
@@ -405,6 +501,8 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 | 欄位 | 說明 |
 |------|------|
 | `question_no` | 從 stem content 解析的題號 |
+| `section_id` | 題目所屬 section 的全域遞增編號（Phase 4.7 新增） |
+| `section_label` | 題目所屬 section 的標題文字（Phase 4.7 新增） |
 | `page` | 題幹所在頁 |
 | `stem` | 原始 block dict（保留 bbox 供溯源） |
 | `stem_text` | 合併 continuation 後的完整題幹文字（Phase 5 SQL 入庫用） |
@@ -414,6 +512,7 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 | `continuations` | OCR 碎片化接續 blocks（已合併至 stem_text） |
 | `extra` | role=null 未分類 blocks |
 | `has_review` | 任一 block needs_review=True |
+| `arbiter` | Phase 4.6 仲裁結果（was_divergent / chosen_source / confidence / reasoning） |
 
 ---
 
@@ -434,6 +533,82 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 **不修改 content**，只附加診斷欄位，供人工審閱。
 
 sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(B) ∠` → 應為 `(B) 乙`、負號缺漏。
+
+---
+
+### `src/form_rescuer.py` — Form 塌縮補救（Phase 4）
+
+**第四階段新增（2026-04-13）**
+
+**類別：** `FormRescuer(config_path, pdf_path)`
+
+| 方法 | 說明 |
+|------|------|
+| `rescue_all(pages)` | 遍歷所有頁面，偵測面積比 ≥ 25% 的 Form block，執行補救，回傳補救 block 數量 |
+| `_crop_form(page, bbox, page_w, page_h)` | 整塊 Form 截圖（2x 放大，12pt padding），回傳 base64 PNG |
+| `_call_vision(img_b64)` | 送 Claude Vision，回傳結構化題目清單 |
+| `_expand_to_blocks(questions, form_bbox, page_no)` | Vision 結果展開為合成 ListItem blocks（`source="form_rescued"`） |
+
+**使用時機：** HA114 / M 版等有外框選擇題版型，Marker 將整區塌縮為單一 Form block 時。
+
+---
+
+### `src/page_vision_rebuilder.py` — 整頁 Vision 重建（Phase 4.6）
+
+**第四階段新增（2026-04-14）**
+
+**類別：** `PageVisionRebuilder(config_path, pdf_path, incomplete_ratio_threshold=0.3)`
+
+| 方法 | 說明 |
+|------|------|
+| `rebuild_pages(pages, entities)` | 偵測問題頁，整頁截圖送 Vision，回傳 `{page_no: [{question_no, stem, options, source}]}` |
+| `_should_rebuild_page(page_obj, entities_on_page)` | 判斷頁面是否需重建（OR 邏輯，見下） |
+| `_crop_full_page(page)` | 整頁 2x 截圖，回傳 base64 PNG |
+| `_call_vision_page(img_b64, page_no)` | 整頁送 Vision，回傳 `[{question_no, stem, options, source="vision_page"}]` |
+
+**偵測條件（OR 邏輯）：**
+1. 該頁 `question_stem` blocks 中，含 `incomplete_question` issue 的比例 ≥ 閾值（預設 0.3）
+2. 任一 entity 的 `options: []` 且 `stem_text` 含 `"(A)"`（選項被塞入題幹）
+
+**Vision Prompt 重點：** 明確說明雙欄版型（「先辨識左欄再辨識右欄」）、強調「選項必須各自獨立拆開」。
+
+---
+
+### `src/result_arbiter.py` — 多源交叉驗證 + 信心度評鑑（Phase 4.6）
+
+**第四階段新增（2026-04-14）**
+
+**類別：** `ResultArbiter(config_path, pdf_path, question_crop_scale=3.0, question_crop_padding=8, confidence_threshold=0.8)`
+
+| 方法 | 說明 |
+|------|------|
+| `arbitrate(ocr_entities, vision_pages)` | 主入口：cross_compare → 單題 Vision 重建 → 批次評鑑 → 最終 entity list |
+| `_cross_compare(ocr_entities, vision_pages)` | 按 (page, question_no) 配對，分為 consistent / divergent |
+| `_merge_bboxes(bboxes)` | 多個 bbox 取聯集矩形 |
+| `_crop_question_region(page, entity)` | stem+options+continuations+equations bbox 聯集，3x 截圖 |
+| `_call_vision_question(img_b64, question_no)` | 單題截圖送 Vision，回傳 `{stem, options}` |
+| `_batch_confidence_eval(divergent)` | 批次（≤5 題）純文字 API 評鑑，回傳最終選擇 |
+| `_build_final_entity(ocr_entity, arb)` | 合併評鑑結果，更新 stem_text / options，附加 `arbiter` 欄位 |
+
+**divergent 判定邏輯：**
+- `options: []` 且 `stem_text` 含 `"(A)"` → 強制 divergent（雙欄問題直接特徵）
+- 否則：stem 文字相似度（`difflib.SequenceMatcher`，忽略 LaTeX token）< 0.8，或 options 數量不符
+
+**評鑑 API：** 批次純文字（非 Vision），每批 ≤5 題，候選版本 ocr_original / ocr_corrected / vision_page / vision_question
+
+**輸出 entity 新增欄位：**
+
+```python
+"arbiter": {
+    "was_divergent": bool,       # 是否進入仲裁流程
+    "chosen_source": str,        # ocr_original | ocr_corrected | vision_page | vision_question | merged
+    "confidence": float,         # 0.0~1.0
+    "reasoning": str,            # AI 說明
+    "candidates": dict,          # 各來源原始文字
+}
+```
+
+`EntityReviewExporter` 不讀取 `arbiter` 欄位，向下完全相容。
 
 ---
 
@@ -499,10 +674,15 @@ rendered = converter(pdf_path)
 
 ## 四、目前的限制
 
-### 已知限制（Phase 4 處理）
+### 已知限制
 
 | 問題 | 狀態 | 後續 |
 |------|------|------|
-| 有外框選擇題塌縮為 Form | ⚠️ 上游 Surya 限制 | Phase 4 VLM 截圖補救 |
-| 選項文字遺漏、負號缺失 | ⚠️ Marker OCR 精度 | Phase 4 評估 |
-| 裝飾文字（年班號）仍輸出至 Word | ⚠️ role="decoration" 已標注 | Phase 4 過濾 |
+| 雙欄版型選項被塞入 `question_stem` block | ✅ Phase 4.6 `--vision-rebuild` 已解決 |
+| 有外框選擇題塌縮為 Form（無外框） | ✅ Phase 4 `--rescue-forms` 已解決 |
+| 選項文字遺漏、負號缺失 | ✅ `--correct` 修正，`--vision-rebuild` 二次驗證 |
+| 孤立字元辨識失敗（`∠`→`乙`）| ⚠️ `--vision-rebuild` 單題截圖可部分改善 | `--second-verify` 待規劃 |
+| 裝飾文字（年班號）仍輸出 | ⚠️ `role="decoration"` 已標注 | Phase 5 過濾 |
+| 多 section 同頁同題號（如填充 Q1 + 計算 Q1）section 標記偶有誤歸 | ⚠️ sort_blocks 空間排序架構限制；精熟題 Q1–Q5 可能歸入計算題 section | 需語意分欄方能根治 |
+| ResultArbiter cross_compare 以 (page, question_no) 為 key | ⚠️ 同頁同號但不同 section 的題目會互相干擾排序 | 待更新為 (section_id, question_no) |
+| `--layout-config` 版型必須與樣本版型匹配 | ⚠️ NA114.yaml 的 y_max=45 若套用至 HA114/M 版，會誤刪 y<45 的合法 section block | 每個版型必須使用對應 YAML，不可混用 |

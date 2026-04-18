@@ -96,6 +96,11 @@ class ExamExtractor:
             })
 
         doc.close()
+
+        # 為每個 block 標記所屬 section_id / section_label
+        from utils import assign_section_ids
+        assign_section_ids(structured_data)
+
         return structured_data
 
     # ------------------------------------------------------------------ #

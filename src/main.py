@@ -70,6 +70,10 @@ def main():
              "指定後可修正 SectionHeader 分節邏輯並自動標注 block role"
     )
     parser.add_argument(
+        "--rescue-forms", action="store_true",
+        help="Phase 4：用 Claude Vision 補救 Form 塌縮 block，展開為逐題合成 block（需 --input 提供 PDF）"
+    )
+    parser.add_argument(
         "--classify", action="store_true",
         help="用 AI 對 blocks 填入 role 欄位（需 ai_config.yaml 與 ANTHROPIC_API_KEY）"
     )
@@ -94,6 +98,11 @@ def main():
         "--review-word", type=str, nargs="?", const="", default=None,
         help="從 question_entities.json 輸出人工審核用 Word（不帶路徑則自動命名）"
     )
+    parser.add_argument(
+        "--vision-rebuild", action="store_true",
+        help="Phase 4.6：Vision 整頁重建 + 多源交叉驗證 + AI 信心度評鑑"
+             "（需 --input 指定原始 PDF，建議先執行 --group）"
+    )
     args = parser.parse_args()
 
     # ── 模式判斷 ──────────────────────────────────────────────────────────────
@@ -104,7 +113,8 @@ def main():
         ai_cfg_path = os.path.join(BASE_DIR, ai_cfg_path)
 
     # --json 模式：直接從現有 JSON 輸出 Word 或進行 Phase 4 處理
-    if args.json and not args.input:
+    # 若同時指定 --input，則 --input 僅作為 --correct 截圖用的 PDF 路徑（不重跑 OCR）
+    if args.json:
         if not os.path.exists(args.json):
             print(f"找不到 JSON：{args.json}")
             return
@@ -123,8 +133,8 @@ def main():
         if args.review_word is not None:
             _export_review_word(json_path, args.review_word, run_dir)
 
-        if not args.word and not any([args.classify, args.verify, args.group]) and args.review_word is None:
-            print("提示：指定 --json 時請同時加上 --word / --classify / --verify / --group / --review-word。")
+        if not args.word and not any([args.classify, args.verify, args.correct, args.group]) and args.review_word is None:
+            print("提示：指定 --json 時請同時加上 --word / --classify / --verify / --correct / --group / --review-word。")
         return
 
     # --input 模式：OCR 提取（+ 可選 Word 輸出）
@@ -189,6 +199,20 @@ def main():
 def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
     """Phase 4：Role 分類 → 內容驗證 → 題目實體聚合。"""
 
+    # Step 0：Form 塌縮補救（需 --input 指定 PDF）
+    if args.rescue_forms:
+        pdf_path = getattr(args, "input", None)
+        if not pdf_path or not os.path.exists(pdf_path):
+            print("--rescue-forms 需要 --input 指定原始 PDF 路徑（且檔案必須存在）")
+        else:
+            print("Phase 4：Form 塌縮補救中…")
+            from form_rescuer import FormRescuer
+            rescuer = FormRescuer(ai_cfg_path, pdf_path)
+            count = rescuer.rescue_all(pages)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(pages, f, ensure_ascii=False, indent=4)
+            print(f"  補救完成：{count} 個 Form block 已展開 → {json_path}")
+
     # Step 1：AI Role Classification
     if args.classify:
         print("Phase 4：AI Role 分類中…")
@@ -242,6 +266,41 @@ def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
             json.dump(entities, f, ensure_ascii=False, indent=4)
         needs_review = sum(1 for e in entities if e.get("has_review"))
         print(f"  聚合完成：{len(entities)} 道題目，{needs_review} 道含需審核 block → {entity_path}")
+
+    # Step 4：Vision 整頁重建 + 多源交叉驗證（選用，需先執行 --group）
+    if getattr(args, "vision_rebuild", False):
+        pdf_path = getattr(args, "input", None)
+        if not pdf_path or not os.path.exists(pdf_path):
+            print("--vision-rebuild 需要 --input 指定原始 PDF 路徑（且檔案必須存在）")
+        else:
+            entity_path = os.path.join(run_dir, "question_entities.json")
+            if not os.path.exists(entity_path):
+                print("--vision-rebuild 需要先執行 --group 產生 question_entities.json")
+            else:
+                print("Phase 4.6：Vision 整頁重建 + 多源交叉驗證中…")
+                with open(entity_path, encoding="utf-8") as f:
+                    current_entities = json.load(f)
+
+                from page_vision_rebuilder import PageVisionRebuilder
+                rebuilder = PageVisionRebuilder(ai_cfg_path, pdf_path)
+                vision_pages = rebuilder.rebuild_pages(pages, current_entities)
+
+                from result_arbiter import ResultArbiter
+                arbiter = ResultArbiter(ai_cfg_path, pdf_path)
+                final_entities = arbiter.arbitrate(current_entities, vision_pages)
+
+                with open(entity_path, "w", encoding="utf-8") as f:
+                    json.dump(final_entities, f, ensure_ascii=False, indent=4)
+
+                rebuilt = sum(
+                    1 for e in final_entities
+                    if e.get("arbiter", {}).get("was_divergent")
+                )
+                low_conf = sum(
+                    1 for e in final_entities
+                    if e.get("arbiter", {}).get("confidence", 1.0) < 0.8
+                )
+                print(f"  仲裁完成：{rebuilt} 道題目經過重建，{low_conf} 道信心度 < 0.8 → {entity_path}")
 
 
 def _export_review_word(json_path, output_path, run_dir):

@@ -13,7 +13,7 @@
 | 第一階段 | OCR 工具評估與選定 | ✅ 結案（2026-03-29） |
 | 第二階段 | Marker 管線整合，輸出結構化 JSON | ✅ 結案（2026-03-31） |
 | 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
-| 第四階段 | Role 標注 + 題目實體化（AI 介入） | 🔄 進行中 |
+| 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | 🔄 進行中 |
 | 第五階段 | SQL 題庫入庫 + 調用介面 | ⏳ 待規劃 |
 | 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
 
@@ -148,36 +148,52 @@ JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
 | Q7 假實體 Q25 | 存在 | **消失**，stem_text 完整合併 |
 | Content Verifier 問題偵測 | — | **15 個 block**，含 LaTeX 缺符號、OCR 錯字、題幹截斷 |
 
-### 管線架構
+### 管線架構（Phase 4.6 最終版）
 
 ```
 extracted_data.json（Phase 3 輸出，role 由 layout_config 部分填入）
         ↓
-Step 1：Role Classifier（AI）
+Step 0（可選）：FormRescuer（--rescue-forms）
+  - 偵測 Form block 面積比 ≥ 25%
+  - 整塊截圖 → Claude Vision → 展開合成 blocks（source="form_rescued"）
+
+        ↓
+Step 1：Role Classifier（--classify）
   - Figure / Equation：block_type 直接推斷，不送 AI
   - 其餘 block：附帶 current_section 送 AI
   - role 值域：question_stem / option / section / continuation / decoration
   - confidence < 0.7 → needs_review = True
 
         ↓  （可選）
-Step 1b：Content Verifier（AI）
+Step 2：Content Verifier（--verify）
   - 偵測 missing_char / broken_latex / incomplete_question
-  - 輸出 verification_report.json（不修改 content，只附加 ocr_issues 欄位）
+  - 輸出 verification_report.json（附加 ocr_issues 欄位，不修改 content）
+
+        ↓  （可選，需 --input PDF）
+Step 2b：OcrCorrector（--correct）
+  - 有 ocr_issues 的 block 截圖 3x → Claude Vision 修正
+  - 寫入 corrected_content，原始 content 保留
 
         ↓
-Step 2：Entity Grouper（規則引擎）
+Step 3：Entity Grouper（--group）
   - STEM_REGEX 為最終邊界裁決（覆蓋 AI 誤標）
-  - AI 誤標 question_stem 但無題號格式 → 強制 continuation
   - continuation 文字合併至 stem_text
+  - 輸出 question_entities.json（初版）
 
-        ↓
-Step 3：question_entities.json
-  - stem / stem_text / options[] / figures[] / equations[] / continuations[]
-  - 供 Phase 5 SQL 入庫
+        ↓  （可選，需 --input PDF + 先執行 --group）
+Step 4：Vision 整頁重建 + 多源交叉驗證（--vision-rebuild）
+  - PageVisionRebuilder：偵測問題頁 → 整頁 2x 截圖 → Vision → 結構化 JSON
+  - ResultArbiter：
+      cross_compare → consistent（保留）/ divergent（需仲裁）
+      divergent 題目：bbox 聯集 3x 截圖 → Vision 單題重建
+      批次文字 API 評鑑（≤5 題/批）→ chosen_source / confidence
+      entity 附加 arbiter 欄位，confidence < 0.8 → has_review = True
+  - 覆寫 question_entities.json（最終版）
 
         ↓  （可選）
-Step 4：EntityReviewExporter
-  - 輸出人工審核 Word（含 OCR 問題標注、continuation 備注）
+Step 5（展示）：EntityReviewExporter（--review-word）
+  - 輸出人工審核 Word
+  - 含 OCR 問題標注 + corrected_content diff + arbiter 來源標注（透過 source="vision_rebuilt"）
 ```
 
 ### AI 介入規則（已驗證）
@@ -237,11 +253,93 @@ Step 4：EntityReviewExporter
 第三輪：--verify-answers        ← 答案卷驗算（待規劃）
 ```
 
+### 多樣本驗證結果（2026-04-13，場次 #8）
+
+對 sample2/3/4/5 執行完整 Phase 4 管線（classify → verify → correct → group → review-word），沿用 20260330_01 OCR 輸出（跳過 Marker 重跑）。
+
+| 樣本 | Blocks | OCR 問題 | 修正數 | 題目實體 |
+|------|--------|---------|--------|---------|
+| sample2(HA114) | 18 | 8 | 8 | 9 |
+| sample3(KA114) | 65 | 16 | 16 | 18 |
+| sample4(M) | 18 | 7 | 7 | 9 |
+| sample5(NA114figure) | 74 | 16 | 16 | 22 |
+
+**通病確認（跨 4 份樣本）：**
+
+| 通病 | 出現次數 | 是否系統性 |
+|------|---------|----------|
+| `incomplete_question`（題幹截斷） | 32 | ✅ 全 4 份 |
+| `missing_char`（缺字/符號） | 28 | ✅ 全 4 份 |
+| `broken_latex`（LaTeX 殘缺） | 13 | ✅ 全 4 份 |
+| Form 塌縮（選項全部遺失） | sample2/4 | ✅ 已知版型通病 |
+
+**Vision 修正品質：** corrected_content 產出率 100%（每份樣本 OCR 問題數 = 修正數），基本符號補全（減號、LaTeX 格式）準確率高，但孤立字元問題（`∠`→`乙`）尚未系統驗證。
+
+### Phase 4.6 完成項目（2026-04-14）
+
+- [x] **Form 塌縮補救（`--rescue-forms`）**：`src/form_rescuer.py` 實作，面積比 ≥ 25% 整塊截圖 → Vision → 展開合成 blocks
+  - sample2(HA114)：9 題 → 41 blocks；sample4(M)：10 題 → 50 blocks
+  - 驗證通過（場次 20260413_02/03/04）
+
+- [x] **整頁 Vision 重建（`--vision-rebuild` Step 1）**：`src/page_vision_rebuilder.py`
+  - 偵測條件：`incomplete_question` 比例 ≥ 30% OR entity options 空但 stem 含 "(A)"
+  - 整頁 2x 截圖 → Claude Vision → `{page_no: [{question_no, stem, options}]}`
+
+- [x] **多源交叉驗證 + 信心度評鑑（`--vision-rebuild` Step 2）**：`src/result_arbiter.py`
+  - OCR entities × Vision pages 按 (page, question_no) 配對 → consistent / divergent
+  - divergent 題目：題目區域 bbox 聯集 3x 截圖 → Vision 單題重建
+  - 批次文字 API 評鑑（≤5 題/批）→ chosen_source / final_stem / final_options / confidence
+  - entity 新增 `arbiter` 欄位（`EntityReviewExporter` 向下相容）
+
+- [x] `src/main.py` 新增 `--vision-rebuild` flag，插入 Step 4（`--group` 之後）
+
+### sample2(HA114) 雙欄修復驗證（2026-04-14，場次 20260413_04）
+
+| 題目 | 修復前 | 修復後 | 來源 | 信心度 |
+|------|--------|--------|------|--------|
+| Q2, Q4, Q5 | 2–3 opts（殘缺） | 4 opts | vision_question | 0.95–0.97 |
+| Q6, Q7, Q8 | 0 opts（選項塞入題幹） | 4 opts | vision_question | 0.96–0.97 |
+| Q9, Q10 | 0 opts（無法識別） | 4 opts | vision_page | 0.93 |
+| 其餘 14 題 | 一致 | 直接保留 OCR | — | 1.0 |
+
+**8 道題進入仲裁，全部成功修復；0 道信心度 < 0.8。**
+
+### Phase 4.7 完成項目（2026-04-17）
+
+- [x] **Section 標記（`assign_section_ids()`）**：`src/utils.py` 新增函式
+  - 掃描已排序 blocks，依 `role=="section"` 或 `block_type=="SectionHeader"` 遞增計數
+  - 排除答題空白標記（`^【.*】` regex），如「【解】」「【答】」
+  - 就地（in-place）為每個 block 加入 `section_id`（int）與 `section_label`（str）
+  - 呼叫位置：`extractor.extract_raw_data()` 末尾 + `entity_grouper.group()` 開頭（向後相容舊版 JSON）
+  - entity dict 新增 `section_id` / `section_label` 欄位，供 Phase 5 SQL composite key 使用
+
+- [x] **EntityReviewExporter section header 渲染**：`src/exporter.py` 更新
+  - `export()` 在 section_label 變更時插入 Heading 2（靠左，段前 10pt）
+  - 換頁後 sentinel 重置，確保新頁 section header 重新輸出
+  - review Word 中不同 section 的題目在視覺上明確分隔
+
+### 20260417_01 試驗發現的問題（已修正）
+
+| 問題 | 現象 | 根因 | 修正方式 |
+|------|------|------|---------|
+| 【解】被視為 section 邊界 | 計算題「【解】」標記導致 section_id 遞增，後續 block 被標記為新 section | `role="section"` 被 AI 分類填入（非 continuation） | 加入 `_ANSWER_SPACE_PATTERN = re.compile(r'^【.*】')` 排除邏輯 |
+| HA114 套用 NA114 yaml 的 y_max 過濾 | sample2(HA114) 的「二、非選擇題-填充」標題（y=31）被過濾掉，填充題 Q1–Q5 誤繼承選擇題 section | NA114.yaml `ignore_regions.y_max=45` 設計針對 NA114 頁首（y=43），HA114 合法內容在 y<45 | sample2 不加 `--layout-config` 重跑 |
+| sample4 選擇題全部缺失 | 10 道選擇題未出現在 question_entities.json | M 版選擇題塌縮為 Form block，未加 `--rescue-forms` | sample4 補加 `--rescue-forms` 重跑 |
+
+### 殘留限制（架構性，未修正）
+
+| 限制 | 說明 |
+|------|------|
+| 精熟 Q1–Q5 歸入計算題 section | sort_blocks 按 Y 軸輸出：右欄精熟題（y=504–832）位於左欄計算題（y=501）之後，assign_section_ids 線性掃描將其標為計算題 section |
+| ResultArbiter (page, question_no) key 衝突 | 同頁多 section 同號題目（如填充 Q1 + 計算 Q1）使用同 key 進行 cross_compare，造成 entity 順序干擾；需改為 (section_id, question_no) |
+
 ### 待處理（Phase 4 剩餘）
 
-- [ ] Form 塌縮補救：偵測 Form block 面積比 ≥ 25% → Claude Vision API 直接輸出題目 JSON
-- [ ] OCR 二次驗證（--second-verify）：整題圖像重驗，解決孤立字元誤判
-- [ ] 引入更多樣本驗證 ocr_corrector 系統性通病
+- [ ] 人工核對 sample2 / sample4 review Word（20260417_01 重跑後）
+- [ ] sample5 幾何圖補建：補跑 `--input sample5 --doclayout` 重建 Figure blocks
+- [ ] ResultArbiter key 改為 (section_id, question_no)，解決多 section 同號題目干擾
+- [ ] OCR 孤立字元問題（`∠`→`乙`）：`--vision-rebuild` 已部分改善（單題截圖含上下文），待系統驗證
+- [ ] `--second-verify`：整題圖像重驗方案（若 `--vision-rebuild` 未完全覆蓋時備用）
 
 ---
 

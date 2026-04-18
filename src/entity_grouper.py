@@ -9,6 +9,7 @@
 #   - 每個 entity 附帶 has_review 旗標（任一 block needs_review=True 時為 True）
 
 import re
+from utils import assign_section_ids
 
 # 題幹邊界正規表達式：( )1. / 1. / （1）. 等台灣考卷常見題號格式
 STEM_REGEX = re.compile(r'^[（(）)\s]*\d+[\.\．]')
@@ -38,6 +39,9 @@ class EntityGrouper:
         輸入：extract_raw_data 輸出的 pages（list[{page, blocks}]）。
         輸出：question_entities list。
         """
+        # 向後相容舊版 JSON（無 section_id）：補算 section 標記（冪等）
+        assign_section_ids(pages)
+
         entities = []
         current = None
 
@@ -80,16 +84,18 @@ class EntityGrouper:
                     if current:
                         entities.append(current)
                     current = {
-                        "question_no":  self._parse_no(b.get("content", "")),
-                        "page":         page_no,
-                        "stem":         b,
-                        "stem_text":    b.get("content", ""),
-                        "options":      [],
-                        "figures":      [],
-                        "equations":    [],
+                        "question_no":   self._parse_no(b.get("content", "")),
+                        "section_id":    b.get("section_id", 0),
+                        "section_label": b.get("section_label", ""),
+                        "page":          page_no,
+                        "stem":          b,
+                        "stem_text":     b.get("content", ""),
+                        "options":       [],
+                        "figures":       [],
+                        "equations":     [],
                         "continuations": [],
-                        "extra":        [],
-                        "has_review":   b.get("needs_review", False),
+                        "extra":         [],
+                        "has_review":    b.get("needs_review", False),
                     }
 
                 elif current is not None:

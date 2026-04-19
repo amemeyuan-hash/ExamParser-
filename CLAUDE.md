@@ -52,7 +52,7 @@
 
 \- \*\*Phase 1–3：\*\* 結案。OCR 管線、Word 輸出、版型配置均完成。
 
-\- \*\*Phase 4 (進行中 — Phase 4.7 完成):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Form 塌縮補救（`--rescue-forms`）、多源交叉驗證（`--vision-rebuild`）、Section 標記（`assign_section_ids()`）均已實作。sample1（22 題）、sample2 HA114（10 題，8 道仲裁修復，信心度 0.93–0.97）驗證通過。殘留：ResultArbiter key 需改為 (section_id, question_no)。
+\- \*\*Phase 4 (結案):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Form 塌縮補救（`--rescue-forms`）、多源交叉驗證（`--vision-rebuild`）、Section 標記（`assign_section_ids()`）均已實作。sample1（22 題）、sample2 HA114（10 題，8 道仲裁修復，信心度 0.93–0.97）驗證通過。殘留問題（ResultArbiter key、精熟題 section 誤歸）留至 Phase 5 視需求處理。
 
 \- \*\*Phase 5 (Next):\*\* SQL 題庫入庫（`question_entities.json` → SQLite）。先決條件：人工核對 sample2/sample4 review Word + sample5 幾何圖補建（`--doclayout`）。
 

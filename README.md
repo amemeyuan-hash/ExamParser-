@@ -11,7 +11,7 @@
 | Phase 1 | OCR 工具評估：選定 Marker（唯一支援繁中 + LaTeX + bbox）            | ✅ 結案   |
 | Phase 2 | Marker 整合至正式管線，輸出結構化 JSON                              | ✅ 結案   |
 | Phase 3 | Word 輸出（python-docx + MathML）+ 版型配置機制                     | ✅ 結案   |
-| Phase 4 | Role 標注 + 題目實體化 + OCR 自動修正 + 多源交叉驗證 + Section 標記 | 🔄 進行中 |
+| Phase 4 | Role 標注 + 題目實體化 + OCR 自動修正 + 多源交叉驗證 + Section 標記 | ✅ 結案   |
 | Phase 5 | SQL 題庫入庫 + 調用介面                                             | ⏳ 待規劃 |
 | Phase 6 | 會考題本格式擴展                                                    | ⏳ 待規劃 |
 

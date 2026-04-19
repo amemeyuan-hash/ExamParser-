@@ -4,6 +4,10 @@ venv_*/
 # 實驗輸出（可重新執行產生，不入版控）
 data/output/
 
+# 資料庫實體檔（由 db_init.py 重建，原始資料不入版控）
+data/database/
+*.db
+
 # Python 編譯快取
 __pycache__/
 *.pyc

@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 4.7，2026-04-17）
+> 目前所在分支：`ocr-experiment`（Phase 5.2，2026-04-19）
 
 ---
 
@@ -642,6 +642,233 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 ### `experiments/` — OCR 工具實驗腳本（Phase 1 歷史記錄，不再維護）
 
 四種工具（pymupdf4llm / PaddleOCR / Marker / Pix2Text）實驗腳本，結論見 `PROJECT_PROGRESS.md` 第一階段。
+
+---
+
+### `src/db_init.py` — SQLite 資料庫初始化（Phase 5）
+
+**第五階段新增（2026-04-18）**
+
+**唯一對外函式：** `init_db(db_path: str) -> None`
+
+若資料庫不存在則自動建立目錄並執行 DDL；若已存在則跳過（冪等）。
+
+**Schema 四張表：**
+
+| 資料表 | 說明 | 關鍵欄位 |
+|--------|------|---------|
+| `exam_sources` | 每份考卷一筆（PDF + 場次） | `source_version`、`run_dir`、`is_test`、`note` |
+| `questions` | 每道題目 | `UNIQUE(source_id, section_id, question_no)`；`question_type`（choice / fill_in / calculation） |
+| `options` | 選擇題選項 | `label`（A/B/C/D）、`option_text` |
+| `assets` | 圖片與公式 | `asset_type`（figure / equation）、`file_path`（路徑或 LaTeX） |
+
+**5 個索引：** `questions(source_id)`、`questions(question_type)`、`options(question_id)`、`assets(question_id)`、`exam_sources(run_dir)`
+
+```bash
+# 手動重建空資料庫（通常不需直接執行，由 db_importer.py 自動呼叫）
+python src/db_init.py
+```
+
+---
+
+### `src/db_importer.py` — 題目入庫（Phase 5）
+
+**第五階段新增（2026-04-18）**
+
+將 `question_entities.json` 批次匯入 SQLite，支援標記測試資料與備註。
+
+**CLI 用法：**
+
+```bash
+python src/db_importer.py \
+    --json  data/output/runs/20260417_01/sample2(HA114)/question_entities.json \
+    --db    data/database/exam_test.db \
+    --source-file  "sample2(HA114).pdf" \
+    --source-version HA114 \
+    --run-dir 20260417_01
+
+# 標記為測試資料（之後可 DELETE FROM exam_sources WHERE is_test=1 移除）
+python src/db_importer.py ... --test --note "2026-04-18 sample2 pipeline 驗證用"
+```
+
+| 參數 | 說明 |
+|------|------|
+| `--json` | `question_entities.json` 路徑（必填） |
+| `--db` | 資料庫路徑（預設 `data/database/exam_test.db`） |
+| `--source-file` | 原始 PDF 檔名（必填，寫入 `exam_sources`） |
+| `--source-version` | 版型代號（HA114 / NA114 / ...） |
+| `--run-dir` | 場次目錄名稱 |
+| `--test` | 標記 `is_test=1`（測試資料，預設 0） |
+| `--note` | 人工備註文字 |
+
+**核心函式：**
+
+| 函式 | 說明 |
+|------|------|
+| `infer_question_type(section_label)` | 從 section_label 推斷題型；`(?<!非)選擇` 負向後視排除「非選擇題-填充」誤判 |
+| `parse_option_label(content)` | 從選項內容解析 A/B/C/D 標籤 |
+| `import_entities(conn, entities, source_id)` | 批次插入三張表；UNIQUE 衝突自動跳過並計數 |
+| `run_import(...)` | 主入口：讀 JSON → 呼叫 `init_db` → 插入 exam_sources → 呼叫 `import_entities` |
+
+---
+
+### `src/db_exporter.py` — 題目出庫 CLI（Phase 5.2）
+
+**第五階段新增（2026-04-19）**
+
+從 SQLite 依篩選條件查詢題目，輸出結構化純文字題目檔（`.txt`）。
+
+**CLI 用法：**
+
+```bash
+# 基本出庫（自動命名輸出檔）
+python src/db_exporter.py --db data/database/exam_test.db
+
+# 指定版型 + 題型 + 題號範圍
+python src/db_exporter.py \
+    --db data/database/exam_test.db \
+    --source-version HA114 \
+    --type choice fill_in \
+    --question-nos 1-5,8,10 \
+    --output data/output/export/questions.txt
+
+# 含測試資料
+python src/db_exporter.py --include-test
+```
+
+| 參數 | 說明 | 預設 |
+|------|------|------|
+| `--db` | 資料庫路徑 | `data/database/exam_test.db` |
+| `--source-version` | 版型篩選（可多選） | 全部 |
+| `--run-dir` | 場次篩選（可多選） | 全部 |
+| `--type` | 題型（choice / fill_in / calculation，可多選） | 全部 |
+| `--section` | section_label 關鍵字模糊比對（可多選） | 全部 |
+| `--question-nos` | 題號範圍（如 `1-5,8,10`） | 全部 |
+| `--include-test` | 包含 is_test=1 的測試資料 | 排除 |
+| `--output` | 輸出路徑（`.txt`） | 自動命名 |
+
+**`DbExporter` 類別 API：**
+
+| 方法 | 說明 |
+|------|------|
+| `query(f: ExportFilter)` | 動態 WHERE + JOIN，附掛 options / assets，回傳 `list[dict]` |
+| `format_question(q)` | 單題格式化：`{no}. {stem}` → 選項行 → 圖片/公式標注 → ⚠ 審閱標記 |
+| `format_all(questions)` | 依 `(source_file, section_label)` 分組，加標頭與 section 分節 |
+| `export(f, output_path)` | `query → format_all → 寫入 UTF-8 txt`，回傳 `{'questions': int, 'output': str}` |
+
+**純文字輸出格式：**
+
+```
+# ExamParser 出庫 — 2026-04-19 14:30
+# 來源：sample2(HA114).pdf  版型：HA114  場次：20260417_01
+
+【選擇題】
+
+1. 利用加減消去法解聯立方程式...
+   (A) ①式×3-②式×2
+   (B) ①式×3+②式×2
+   (C) ①式×4+②式×5
+   (D) ①式×4-②式×5
+
+【填充題】
+
+1. 若聯立方程式...
+   [圖：data/output/runs/.../figure_p1_0.png]
+   ⚠ 本題含 OCR 疑問，建議人工核對
+```
+
+---
+
+### `src/db_exporter_gui.py` — 出庫視窗介面（Phase 5.2）
+
+**第五階段新增（2026-04-19）**；**零額外依賴**（僅使用 Python 內建 `tkinter`）。
+
+**啟動方式：**
+
+```bash
+python src/db_exporter_gui.py
+```
+
+**視窗版面：**
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  ExamParser 出庫工具                                             │
+├──────────────────────────────────────────────────────────────────┤
+│ 資料庫  [data/database/exam_test.db________________] [瀏覽] [載入]│
+├──────────────────────────┬───────────────────────────────────────┤
+│ ┌── 篩選條件 ──────────┐ │ ┌── 預覽 ─────────────────────────┐  │
+│ │ 題型                 │ │ │                                 │  │
+│ │  ☑ 選擇題            │ │ │  （ScrolledText，唯讀）          │  │
+│ │  ☑ 填充題            │ │ │                                 │  │
+│ │  ☑ 計算題            │ │ │  1. 題幹文字...                  │  │
+│ │                      │ │ │     (A) 選項一                  │  │
+│ │ 版型（多選）          │ │ │     (B) 選項二                  │  │
+│ │ ┌────────────┐       │ │ │     (C) 選項三                  │  │
+│ │ │HA114       │       │ │ │     (D) 選項四                  │  │
+│ │ │NA114       │       │ │ │                                 │  │
+│ │ └────────────┘       │ │ │  2. ...                         │  │
+│ │                      │ │ └─────────────────────────────────┘  │
+│ │ 場次（多選）          │ │                                      │
+│ │ ┌────────────┐       │ │                                      │
+│ │ │20260417_01 │       │ │                                      │
+│ │ └────────────┘       │ │                                      │
+│ │                      │ │                                      │
+│ │ 題號範圍             │ │                                      │
+│ │ [1-5,8,10_________] │ │                                      │
+│ │                      │ │                                      │
+│ │ ☐ 包含測試資料        │ │                                      │
+│ │                      │ │                                      │
+│ │ 輸出路徑             │ │                                      │
+│ │ [___________][瀏覽]  │ │                                      │
+│ └──────────────────────┘ │                                      │
+├──────────────────────────┴───────────────────────────────────────┤
+│  [預覽（前 10 題）]   [匯出]   就緒 — 共 20 道題目               │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**操作流程：**
+
+1. **載入資料庫**：啟動時自動讀取預設路徑（`data/database/exam_test.db`）；可點「瀏覽」更換，點「載入」重新讀取。狀態列顯示「就緒 — 共 N 道題目」。
+
+2. **設定篩選條件**：
+   - **題型** — 三個 Checkbutton，預設全選；取消勾選排除特定題型。
+   - **版型**（Listbox，多選）— 從資料庫動態載入 `exam_sources.source_version`；空選 = 全部版型。
+   - **場次**（Listbox，多選）— 從資料庫動態載入 `exam_sources.run_dir`；空選 = 全部場次。
+   - **題號範圍** — 輸入格式如 `1-5,8,10`；留空 = 全部題號。
+   - **包含測試資料** — 勾選後含入 `is_test=1` 的資料（預設排除）。
+
+3. **預覽**：點「預覽（前 10 題）」→ 右側顯示符合條件的前 10 道題目；狀態列顯示符合總數。
+
+4. **設定輸出路徑**：點「瀏覽」開啟存檔對話框，預設目錄為 `data/output/export/`，預設檔名附時間戳記。
+
+5. **匯出**：點「匯出」→ 驗證路徑 → 寫入 `.txt` → 彈出成功對話框（含題目數與輸出路徑）。
+
+**`ExporterApp` 類別結構：**
+
+| 方法 | 說明 |
+|------|------|
+| `_build_top()` | 頂部資料庫路徑列（Entry + 瀏覽 + 載入） |
+| `_build_main()` | PanedWindow：左欄（270px 固定）篩選區 + 右欄（自動伸縮）預覽區 |
+| `_build_filters(parent)` | 題型 Checkbutton、版型 Listbox、場次 Listbox、題號 Entry、包含測試 Checkbutton、輸出路徑 Entry |
+| `_build_preview(parent)` | ScrolledText（唯讀，Courier New 字型） |
+| `_build_bottom()` | 預覽按鈕 + 匯出按鈕（藍色）+ 狀態列 Label |
+| `_load_db()` | 連接 DB → 填入版型/場次 Listbox → 更新狀態列 |
+| `_build_filter()` | 讀取所有 widget 值 → 回傳 `ExportFilter` |
+| `_on_preview()` | `query[:10] → format_all → _set_preview` |
+| `_on_export()` | 驗證路徑 → `export()` → `messagebox.showinfo` |
+| `_browse_db()` | `askopenfilename` → `_load_db()` |
+| `_browse_output()` | `asksaveasfilename`（預設目錄 + 時間戳記檔名） |
+
+**邊界情況處理：**
+
+| 情況 | 處理方式 |
+|------|---------|
+| 資料庫不存在 | 狀態列顯示錯誤訊息，不 crash |
+| 篩選結果 0 題 | 預覽顯示「無符合條件的題目」；匯出寫入空檔 |
+| 版型 / 場次 Listbox 無選取 | 視為不加此篩選（查詢全部） |
+| 題號範圍格式錯誤（如 `abc`） | `parse_question_nos()` 回傳 `[]`，不限制題號 |
+| 未設定輸出路徑就點匯出 | `showwarning` 提示，不執行 |
 
 ---
 

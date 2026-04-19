@@ -13,8 +13,8 @@
 | 第一階段 | OCR 工具評估與選定 | ✅ 結案（2026-03-29） |
 | 第二階段 | Marker 管線整合，輸出結構化 JSON | ✅ 結案（2026-03-31） |
 | 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
-| 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | 🔄 進行中 |
-| 第五階段 | SQL 題庫入庫 + 調用介面 | ⏳ 待規劃 |
+| 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
+| 第五階段 | SQL 題庫入庫 + 出庫介面 | ⏳ 進行中 |
 | 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
 
 ---
@@ -122,7 +122,7 @@ JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
 
 ---
 
-## 第四階段：Role 標注 + 題目實體化（進行中，2026-04-03）
+## 第四階段：Role 標注 + 題目實體化（結案，2026-04-17）
 
 ### 完成項目
 
@@ -343,35 +343,64 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ---
 
-## 第五階段：SQL 題庫入庫（待規劃）
+## 第五階段：SQL 題庫入庫 + 出庫（進行中，2026-04-19）
 
-### 目標
+### 完成項目
 
-將 `question_entities.json` 永久儲存至 SQL 題庫，支援跨考卷的題目查詢與新考卷編排。
+- [x] **SQLite 資料庫建立（2026-04-18）**：`src/db_init.py` + `data/database/exam_test.db`
+  - 4 張資料表：`exam_sources` / `questions` / `options` / `assets`
+  - 5 個索引，`(source_id, section_id, question_no)` UNIQUE composite key
+  - `exam_sources.is_test` / `note` 欄位標記測試資料
 
-### Schema 設計（初稿）
+- [x] **入庫程式（2026-04-18）**：`src/db_importer.py`
+  - 從 `question_entities.json` 批次匯入，UNIQUE 衝突自動跳過
+  - `question_type` 從 `section_label` 推斷（填充 / 計算 / `(?<!非)選擇`）
+  - `--test --note` 旗標標記測試資料
+  - sample2(HA114) 測試匯入：20 題插入、2 題跳過（已知架構限制）、40 選項、3 圖文
+
+- [x] **CLI 出庫程式（2026-04-19）**：`src/db_exporter.py`
+  - `ExportFilter` dataclass（5 個篩選維度）+ `parse_question_nos("1-5,8,10")` 解析器
+  - `DbExporter.query()` 動態 WHERE 子句，附掛 options / assets
+  - `format_question()` 清除 OCR 前置殘留（`_STEM_PREFIX_RE` / `_OPT_PREFIX_RE`）
+  - `format_all()` 依 (source_file, section_label) 分組輸出，含來源標頭
+  - CLI 5 個篩選旗標（`--source-version` / `--run-dir` / `--type` / `--section` / `--question-nos`）
+
+- [x] **出庫視窗介面（2026-04-19）**：`src/db_exporter_gui.py`
+  - 零額外依賴（Python 內建 tkinter）
+  - 啟動自動載入 DB：版型 / 場次 Listbox 動態填入，狀態列顯示題目總數
+  - 版型 / 場次多選 Listbox（空選 = 全部）
+  - 題型三個 Checkbutton、題號範圍 Entry、包含測試資料 Checkbutton
+  - 預覽區（前 10 題 ScrolledText）、輸出路徑瀏覽（預設時間戳記檔名）
+  - 完整錯誤提示（DB 不存在、輸出路徑未設定等）
+
+---
+
+### Schema 設計（已實作版本，取代舊初稿）
 
 ```
-QuestionGroups      ← 題組（一段引導文 + 多個子題，會考題本用）
+exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
     │
-    ├─ Questions     ← 每一道題
-    │       ├─ source_version  (NA114 / HA114 / ...)
-    │       ├─ source_file     (原始 PDF 檔名)
-    │       ├─ question_type   (choice / fill_in / calculation)
-    │       ├─ stem_text       (題幹純文字)
-    │       ├─ stem_latex      (題幹內 LaTeX，若有)
-    │       ├─ knowledge_tag   (Phase 4 AI 標注，如「二元一次方程式」)
-    │       └─ parent_group_id (FK → QuestionGroups，一般題為 null)
-    │
-    ├─ Options       ← 選擇題選項
-    │       ├─ question_id (FK)
-    │       ├─ label        (A / B / C / D)
-    │       └─ option_text
-    │
-    └─ Assets        ← 圖片與公式
-            ├─ question_id (FK)
-            ├─ asset_type  (figure / equation)
-            └─ file_path   (PNG 相對路徑)
+    └─ questions ← 每一道題
+            │       ├─ source_id      (FK → exam_sources)
+            │       ├─ question_no    (題號)
+            │       ├─ section_id     (assign_section_ids 編號)
+            │       ├─ section_label  (章節標題文字)
+            │       ├─ question_type  (choice / fill_in / calculation)
+            │       ├─ page           (頁碼)
+            │       ├─ stem_text      (完整題幹)
+            │       ├─ has_review     (需人工審閱)
+            │       ├─ arbiter_chosen_source
+            │       └─ arbiter_confidence
+            │
+            ├─ options ← 選擇題選項
+            │       ├─ question_id (FK)
+            │       ├─ label       (A/B/C/D)
+            │       └─ option_text
+            │
+            └─ assets  ← 圖片與公式
+                    ├─ question_id (FK)
+                    ├─ asset_type  (figure / equation)
+                    └─ file_path   (圖片相對路徑 / LaTeX 字串)
 ```
 
 **`parent_group_id` 說明：** 普通考卷的題目此欄為 `null`；會考題本的題組子題填入 `QuestionGroups.id`。現在設計時就加入此欄，未來擴展零改動。

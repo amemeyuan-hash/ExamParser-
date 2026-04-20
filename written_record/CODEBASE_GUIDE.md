@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 5.2，2026-04-19）
+> 目前所在分支：`ocr-experiment`（Phase 5.4，2026-04-20）
 
 ---
 
@@ -662,7 +662,16 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 | `options` | 選擇題選項 | `label`（A/B/C/D）、`option_text` |
 | `assets` | 圖片與公式 | `asset_type`（figure / equation）、`file_path`（路徑或 LaTeX） |
 
-**5 個索引：** `questions(source_id)`、`questions(question_type)`、`options(question_id)`、`assets(question_id)`、`exam_sources(run_dir)`
+**`questions` 資料表 HITL 工作流欄位（Phase 5.4 新增）：**
+
+| 欄位 | 型態 | 說明 |
+|------|------|------|
+| `review_status` | `INTEGER DEFAULT 0` | 0=未審, 1=AI已校對（confidence≥0.95）, 2=人工已確認 |
+| `review_priority` | `REAL` | `1 - arbiter_confidence`；越低越優先審（未知信心度 → 1.0 最高優先） |
+| `raw_stem_text` | `TEXT` | Marker 原始 OCR 題幹（`stem['content']`，校正前版本，供 review_tool 比對） |
+| `crop_path` | `TEXT NULL` | 題目區域截圖路徑（Phase 5.5 `review_tool.py` 填入） |
+
+**6 個索引：** `questions(source_id)`、`questions(question_type)`、`questions(source_id, section_id)`、`questions(review_status, review_priority)`、`options(question_id)`、`assets(question_id)`
 
 ```bash
 # 手動重建空資料庫（通常不需直接執行，由 db_importer.py 自動呼叫）
@@ -707,8 +716,17 @@ python src/db_importer.py ... --test --note "2026-04-18 sample2 pipeline 驗證�
 |------|------|
 | `infer_question_type(section_label)` | 從 section_label 推斷題型；`(?<!非)選擇` 負向後視排除「非選擇題-填充」誤判 |
 | `parse_option_label(content)` | 從選項內容解析 A/B/C/D 標籤 |
-| `import_entities(conn, entities, source_id)` | 批次插入三張表；UNIQUE 衝突自動跳過並計數 |
+| `import_entities(conn, entities, source_id)` | 批次插入三張表；UNIQUE 衝突自動跳過並計數；Phase 5.4 自動計算 HITL 欄位（見下） |
 | `run_import(...)` | 主入口：讀 JSON → 呼叫 `init_db` → 插入 exam_sources → 呼叫 `import_entities` |
+
+**HITL 欄位計算邏輯（Phase 5.4 新增，在 `import_entities()` 中執行）：**
+
+| 欄位 | 計算方式 |
+|------|---------|
+| `review_status` | `arbiter_confidence >= 0.95` → `1`（AI 已校對）；否則 `0`（未審） |
+| `review_priority` | `round(1.0 - (arbiter_confidence or 0.0), 4)`；信心度未知（`None`）→ `1.0` 最高優先 |
+| `raw_stem_text` | 優先取 `entity['stem']['content']`（Marker 原始文字）；次取 `continuations[0]['content']` |
+| `crop_path` | 固定為 `None`（Phase 5.5 `review_tool.py` 填入） |
 
 ---
 
@@ -779,9 +797,9 @@ python src/db_exporter.py --include-test
 
 ---
 
-### `src/db_exporter_gui.py` — 出庫視窗介面（Phase 5.2）
+### `src/db_exporter_gui.py` — 出庫視窗介面（Phase 5.3）
 
-**第五階段新增（2026-04-19）**；**零額外依賴**（僅使用 Python 內建 `tkinter`）。
+**第五階段新增（2026-04-19），Phase 5.3 改版（2026-04-20）**；**零額外依賴**（僅使用 Python 內建 `tkinter`）。
 
 **啟動方式：**
 
@@ -797,77 +815,115 @@ python src/db_exporter_gui.py
 ├──────────────────────────────────────────────────────────────────┤
 │ 資料庫  [data/database/exam_test.db________________] [瀏覽] [載入]│
 ├──────────────────────────┬───────────────────────────────────────┤
-│ ┌── 篩選條件 ──────────┐ │ ┌── 預覽 ─────────────────────────┐  │
-│ │ 題型                 │ │ │                                 │  │
-│ │  ☑ 選擇題            │ │ │  （ScrolledText，唯讀）          │  │
-│ │  ☑ 填充題            │ │ │                                 │  │
-│ │  ☑ 計算題            │ │ │  1. 題幹文字...                  │  │
-│ │                      │ │ │     (A) 選項一                  │  │
-│ │ 版型（多選）          │ │ │     (B) 選項二                  │  │
-│ │ ┌────────────┐       │ │ │     (C) 選項三                  │  │
-│ │ │HA114       │       │ │ │     (D) 選項四                  │  │
-│ │ │NA114       │       │ │ │                                 │  │
-│ │ └────────────┘       │ │ │  2. ...                         │  │
-│ │                      │ │ └─────────────────────────────────┘  │
-│ │ 場次（多選）          │ │                                      │
-│ │ ┌────────────┐       │ │                                      │
-│ │ │20260417_01 │       │ │                                      │
-│ │ └────────────┘       │ │                                      │
-│ │                      │ │                                      │
-│ │ 題號範圍             │ │                                      │
-│ │ [1-5,8,10_________] │ │                                      │
-│ │                      │ │                                      │
-│ │ ☐ 包含測試資料        │ │                                      │
-│ │                      │ │                                      │
-│ │ 輸出路徑             │ │                                      │
-│ │ [___________][瀏覽]  │ │                                      │
-│ └──────────────────────┘ │                                      │
+│ ┌── 篩選條件 ──────────┐ │ ┌── 題目瀏覽 ──────────────────────┐  │
+│ │ 題型                 │ │ │ [◀上一題] [3 / 20] [下一題▶]     │  │
+│ │  ☑ 選擇題            │ │ │ ☑ 加入匯出清單                   │  │
+│ │  ☑ 填充題            │ ├─┤──────────────────────────────────┤  │
+│ │  ☑ 計算題            │ │ │ [sample2(HA114).pdf ...]  ← 灰色 │  │
+│ │                      │ │ │                                  │  │
+│ │ 樣本（多選；空=全部）│ │ │ 3.  利用加減消去法...  ← 大粗體  │  │
+│ │ ┌──────────────┐     │ │ │   ⎨ 2x+5y=3 / 3x-4y=-9          │  │
+│ │ │sample2(HA114)│     │ │ │   (A) ①式×3－②式×2  ← 縮排      │  │
+│ │ │sample4(M)    │     │ │ │   (B) ①式×3＋②式×2              │  │
+│ │ └──────────────┘     │ │ │   ⚠ OCR 疑問  ← 紅色粗體        │  │
+│ │                      │ │ └──────────────────────────────────┘  │
+│ │ 題號範圍             │ │ ┌── 已選清單 ──────────────────────┐  │
+│ │ [1-5,8,10_________] │ │ │ 已選 4 題：選1、填2、計1、選3     │  │
+│ │ ☐ 包含測試資料        │ │ └──────────────────────────────────┘  │
+│ │ 輸出路徑             │ │                                       │
+│ │ [___________][瀏覽]  │ │                                       │
+│ └──────────────────────┘ │                                       │
 ├──────────────────────────┴───────────────────────────────────────┤
-│  [預覽（前 10 題）]   [匯出]   就緒 — 共 20 道題目               │
+│  [載入題目]  [全選]  [清除選取]  [匯出已選（4 題）]  就緒...      │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 **操作流程：**
 
-1. **載入資料庫**：啟動時自動讀取預設路徑（`data/database/exam_test.db`）；可點「瀏覽」更換，點「載入」重新讀取。狀態列顯示「就緒 — 共 N 道題目」。
+1. **載入資料庫**：啟動時自動讀取預設路徑；可點「瀏覽」更換，點「載入」重新填入樣本清單。
 
 2. **設定篩選條件**：
-   - **題型** — 三個 Checkbutton，預設全選；取消勾選排除特定題型。
-   - **版型**（Listbox，多選）— 從資料庫動態載入 `exam_sources.source_version`；空選 = 全部版型。
-   - **場次**（Listbox，多選）— 從資料庫動態載入 `exam_sources.run_dir`；空選 = 全部場次。
-   - **題號範圍** — 輸入格式如 `1-5,8,10`；留空 = 全部題號。
+   - **題型** — 三個 Checkbutton，預設全選。
+   - **樣本**（Listbox，多選）— 從 `exam_sources.source_file` 動態載入；空選 = 全部樣本。
+   - **題號範圍** — 輸入如 `1-5,8,10`；留空 = 全部題號。
    - **包含測試資料** — 勾選後含入 `is_test=1` 的資料（預設排除）。
 
-3. **預覽**：點「預覽（前 10 題）」→ 右側顯示符合條件的前 10 道題目；狀態列顯示符合總數。
+3. **載入題目**：點「載入題目」→ 查詢 DB → 顯示第一道題目，狀態列顯示總數。
 
-4. **設定輸出路徑**：點「瀏覽」開啟存檔對話框，預設目錄為 `data/output/export/`，預設檔名附時間戳記。
+4. **逐題瀏覽與勾選**：
+   - 點「◀ 上一題 / 下一題 ▶」逐題瀏覽。
+   - 勾選「加入匯出清單」將當前題目加入已選；切換題目時自動同步勾選狀態。
+   - 題目以**結構化排版**顯示（見下方說明）。
+   - 底部「已選清單」即時更新（`已選 N 題：選1、填2…`）。
 
-5. **匯出**：點「匯出」→ 驗證路徑 → 寫入 `.txt` → 彈出成功對話框（含題目數與輸出路徑）。
+5. **批次操作**：「全選」一次選取所有載入題目；「清除選取」重設。
 
-**`ExporterApp` 類別結構：**
+6. **匯出**：點「匯出已選（N 題）」→ 驗證路徑 → 寫入 `.txt`（含原始 LaTeX）→ 彈出完成對話框。
+
+**結構化排版（tkinter Text tags）：**
+
+| Tag | 樣式 | 套用對象 |
+|-----|------|---------|
+| `source` | JhengHei 9pt、灰色 `#888888` | 來源資訊列（檔名、版型、場次、頁碼） |
+| `qno` | JhengHei 13pt 粗體 | 題號（如 `3.`） |
+| `stem` | JhengHei 10pt | 題幹文字 |
+| `option` | JhengHei 10pt、左縮排 24px | 選項行（A/B/C/D） |
+| `asset` | JhengHei 9pt 斜體、灰色 `#555555` | 圖片 `[圖：...]` / 公式 `[式：...]` |
+| `warning` | JhengHei 10pt 粗體、紅色 `#c0392b` | `⚠ 本題含 OCR 疑問` |
+| `math` | Courier New 10pt、藍色 `#1a5276` | 保留（供未來使用） |
+
+**LaTeX → Unicode 轉換（僅限瀏覽窗格，匯出 .txt 保留原始 LaTeX）：**
+
+| 模組函式 | 說明 |
+|---------|------|
+| `latex_to_unicode(text)` | 頂層入口：依序處理 `$$...$$`（→ `〔式：...〕`）與 `$...$`（直接替換） |
+| `_convert_expr(s)` | 單一運算式轉換，11 步處理流程 |
+
+**轉換範例：**
+
+| 原始 LaTeX | 顯示 |
+|-----------|------|
+| `$\times$` | `×` |
+| `$\angle A$` | `∠ A` |
+| `$60^\circ$` | `60°` |
+| `$x^2$` | `x²` |
+| `$x_1$` | `x₁` |
+| `$\frac{1}{2}$` | `1/2` |
+| `$\overline{AC}\bot\overline{BC}$` | `AC⊥BC` |
+| `$\begin{cases}2x+5y=3\\3x-4y=-9\end{cases}$` | `⎨ 2x+5y=3 / 3x-4y=-9` |
+| `$$lac{b}{\angle B}$$`（OCR 錯誤） | `〔式：lacb∠ B〕` |
+
+> **關鍵設計**：符號替換（步驟 3）在 `\overline{}` 展開（步驟 6）**之前**執行，
+> 確保 `\overline{AC}\bot\overline{BC}` 中的 `\bot` 後接反斜線而非字母，能被 lookahead 正確匹配。
+
+**`ExporterApp` 類別方法：**
 
 | 方法 | 說明 |
 |------|------|
-| `_build_top()` | 頂部資料庫路徑列（Entry + 瀏覽 + 載入） |
-| `_build_main()` | PanedWindow：左欄（270px 固定）篩選區 + 右欄（自動伸縮）預覽區 |
-| `_build_filters(parent)` | 題型 Checkbutton、版型 Listbox、場次 Listbox、題號 Entry、包含測試 Checkbutton、輸出路徑 Entry |
-| `_build_preview(parent)` | ScrolledText（唯讀，Courier New 字型） |
-| `_build_bottom()` | 預覽按鈕 + 匯出按鈕（藍色）+ 狀態列 Label |
-| `_load_db()` | 連接 DB → 填入版型/場次 Listbox → 更新狀態列 |
-| `_build_filter()` | 讀取所有 widget 值 → 回傳 `ExportFilter` |
-| `_on_preview()` | `query[:10] → format_all → _set_preview` |
-| `_on_export()` | 驗證路徑 → `export()` → `messagebox.showinfo` |
-| `_browse_db()` | `askopenfilename` → `_load_db()` |
-| `_browse_output()` | `asksaveasfilename`（預設目錄 + 時間戳記檔名） |
+| `_build_top()` | 頂部資料庫路徑列 |
+| `_build_main()` | PanedWindow：左欄（270px 固定）篩選區 + 右欄（自動伸縮）瀏覽區 |
+| `_build_filters(parent)` | 題型 Checkbutton、樣本 Listbox、題號 Entry、包含測試 Checkbutton、輸出路徑 Entry |
+| `_build_browser(parent)` | 導航列 + ScrolledText（設定 7 個 tags）+ 已選清單 Label |
+| `_build_bottom()` | 載入題目 + 全選 + 清除選取 + 匯出已選（N 題）+ 狀態列 |
+| `_load_db()` | 連接 DB → 填入樣本 Listbox → 更新狀態列 |
+| `_load_questions()` | `query(filter) → _questions[]`，重置 idx / selected，顯示第一題 |
+| `_prev_question()` / `_next_question()` | 上下題導航 |
+| `_on_select_toggle()` | 勾選狀態同步至 `_selected` set |
+| `_select_all()` / `_clear_selection()` | 批次選取 / 清除 |
+| `_render_question(idx)` | 結構化寫入 Text widget（LaTeX 轉換 + 各欄位加 tag） |
+| `_on_export()` | 從 `_selected` 取題目 → `export_questions()` → 彈出成功訊息 |
+| `_build_filter()` | 讀取所有 widget 值 → 回傳 `ExportFilter(source_files=...)` |
+| `_update_selection_ui()` | 更新「匯出已選（N 題）」按鈕文字 + 已選清單 Label |
 
 **邊界情況處理：**
 
 | 情況 | 處理方式 |
 |------|---------|
 | 資料庫不存在 | 狀態列顯示錯誤訊息，不 crash |
-| 篩選結果 0 題 | 預覽顯示「無符合條件的題目」；匯出寫入空檔 |
-| 版型 / 場次 Listbox 無選取 | 視為不加此篩選（查詢全部） |
-| 題號範圍格式錯誤（如 `abc`） | `parse_question_nos()` 回傳 `[]`，不限制題號 |
+| 載入後 0 題符合 | 顯示「無符合條件的題目」，導航按鈕不作用 |
+| 樣本 Listbox 無選取 | 視為不加篩選（查詢全部樣本） |
+| 題號範圍格式錯誤 | `parse_question_nos()` 回傳 `[]`，不限制題號 |
+| 未選取任何題目就點匯出 | `showwarning` 提示，不執行 |
 | 未設定輸出路徑就點匯出 | `showwarning` 提示，不執行 |
 
 ---

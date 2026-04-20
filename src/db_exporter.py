@@ -31,8 +31,9 @@ from typing import Optional
 
 @dataclass
 class ExportFilter:
-    source_versions: list[str] = field(default_factory=list)   # [] = 全部
-    run_dirs:        list[str] = field(default_factory=list)
+    source_files:    list[str] = field(default_factory=list)   # [] = 全部（以 source_file 篩選）
+    source_versions: list[str] = field(default_factory=list)   # [] = 全部（以版型代號篩選，CLI 用）
+    run_dirs:        list[str] = field(default_factory=list)   # [] = 全部（以場次篩選，CLI 用）
     question_types:  list[str] = field(default_factory=list)   # choice/fill_in/calculation
     section_keywords: list[str] = field(default_factory=list)  # 模糊比對
     question_nos:    list[int] = field(default_factory=list)   # [] = 全部
@@ -88,6 +89,11 @@ class DbExporter:
 
         if f.exclude_test:
             where.append("s.is_test = 0")
+
+        if f.source_files:
+            placeholders = ','.join('?' * len(f.source_files))
+            where.append(f"s.source_file IN ({placeholders})")
+            params.extend(f.source_files)
 
         if f.source_versions:
             placeholders = ','.join('?' * len(f.source_versions))
@@ -248,6 +254,26 @@ class DbExporter:
             {'questions': int, 'output': str}
         """
         questions = self.query(f)
+        text = self.format_all(questions)
+
+        os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)
+        with open(output_path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+
+        return {'questions': len(questions), 'output': output_path}
+
+    def export_questions(
+        self,
+        questions: list[dict],
+        output_path: str,
+    ) -> dict:
+        """
+        將已選題目清單格式化並寫入檔案（不重新查詢 DB）。
+        供 GUI 在使用者勾選後直接匯出使用。
+
+        Returns:
+            {'questions': int, 'output': str}
+        """
         text = self.format_all(questions)
 
         os.makedirs(os.path.dirname(output_path) or '.', exist_ok=True)

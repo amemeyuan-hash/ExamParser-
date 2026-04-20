@@ -6,7 +6,7 @@
 
 將台灣考卷（掃描 PDF）自動化解析，擷取文字、數學公式、幾何圖形，最終輸出為結構化 JSON 與 Word 文件。
 
-**六階段計畫（2026-04-01 修訂）：**
+**六階段計畫（2026-04-20 修訂）：**
 
 | 階段 | 重點任務 | 狀態 |
 |------|---------|------|
@@ -14,7 +14,8 @@
 | 第二階段 | Marker 管線整合，輸出結構化 JSON | ✅ 結案（2026-03-31） |
 | 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
 | 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
-| 第五階段 | SQL 題庫入庫 + 出庫介面 | ⏳ 進行中 |
+| 第五階段 5.1–5.4 | SQL 題庫入庫 + 出庫 CLI + 出庫 GUI + Schema HITL 補強 | ✅ 結案（2026-04-20） |
+| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ⏳ 下一步 |
 | 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
 
 ---
@@ -343,7 +344,7 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ---
 
-## 第五階段：SQL 題庫入庫 + 出庫（進行中，2026-04-19）
+## 第五階段：SQL 題庫入庫 + 出庫（進行中，2026-04-20）
 
 ### 完成項目
 
@@ -365,13 +366,36 @@ Step 5（展示）：EntityReviewExporter（--review-word）
   - `format_all()` 依 (source_file, section_label) 分組輸出，含來源標頭
   - CLI 5 個篩選旗標（`--source-version` / `--run-dir` / `--type` / `--section` / `--question-nos`）
 
-- [x] **出庫視窗介面（2026-04-19）**：`src/db_exporter_gui.py`
+- [x] **出庫視窗介面 Phase 5.2（2026-04-19）**：`src/db_exporter_gui.py`
   - 零額外依賴（Python 內建 tkinter）
-  - 啟動自動載入 DB：版型 / 場次 Listbox 動態填入，狀態列顯示題目總數
-  - 版型 / 場次多選 Listbox（空選 = 全部）
-  - 題型三個 Checkbutton、題號範圍 Entry、包含測試資料 Checkbutton
-  - 預覽區（前 10 題 ScrolledText）、輸出路徑瀏覽（預設時間戳記檔名）
-  - 完整錯誤提示（DB 不存在、輸出路徑未設定等）
+  - 單題瀏覽器（◀ / ▶ 導航）+ 逐題勾選匯出清單
+  - 樣本 Listbox（`source_file`，多選；空選 = 全部）取代版型 / 場次篩選
+  - 底列：全選 / 清除選取 / 「匯出已選（N 題）」動態文字按鈕
+  - 已選清單即時顯示（`已選 N 題：選1、填2…`）
+  - 包含測試資料 Checkbutton、輸出路徑瀏覽（預設時間戳記檔名）
+
+- [x] **出庫視窗優化 Phase 5.3（2026-04-20）**：`src/db_exporter_gui.py`
+  - **LaTeX → Unicode 轉換**（`latex_to_unicode()` + `_convert_expr()`）
+    - `$\times$` → `×`、`$\angle A$` → `∠A`、`$x^2$` → `x²`、`$60^\circ$` → `60°`
+    - `$\begin{cases}...\end{cases}$` → `⎨ row1 / row2`
+    - `$$...$$` 整塊 → `〔式：...〕`；OCR 殘留錯誤命令保留原文顯示
+    - 關鍵修正：符號替換在 `\overline{}` 展開前執行（避免 `\bot` 後接字母被 lookahead 阻擋）
+  - **結構化排版**（tkinter Text widget tags）
+    - 來源列灰色 / 題號 13pt 粗體 / 選項 24px 縮排 / 警告紅色粗體
+  - `db_exporter.py` 新增 `ExportFilter.source_files` 欄位 + `export_questions()` 方法
+  - 匯出的 `.txt` 保留原始 LaTeX，僅瀏覽窗格做轉換
+
+- [x] **Schema 補強 Phase 5.4（2026-04-20）**：`src/db_init.py` + `src/db_importer.py`
+  - `questions` 資料表新增 4 個 HITL 工作流欄位：
+    - `review_status INTEGER DEFAULT 0` — 0=未審, 1=AI已校對, 2=人工已確認
+    - `review_priority REAL` — `1 - arbiter_confidence`，越低越需優先人工審
+    - `raw_stem_text TEXT` — Marker 原始 OCR 題幹（`corrected_content` 前的版本，供比對）
+    - `crop_path TEXT` — 題目區域截圖路徑（初始 `NULL`，留給 Phase 5.5 `review_tool.py` 填入）
+  - 新增 `idx_questions_review ON questions (review_status, review_priority)` 索引
+  - `db_importer.py` 匯入時自動計算：
+    - `review_status = 1` if `arbiter_confidence >= 0.95` else `0`
+    - `review_priority = round(1.0 - (arbiter_confidence or 0.0), 4)`
+    - `raw_stem_text` 優先取 `entity['stem']['content']`；次取 `continuations[0]['content']`
 
 ---
 
@@ -388,9 +412,13 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
             │       ├─ question_type  (choice / fill_in / calculation)
             │       ├─ page           (頁碼)
             │       ├─ stem_text      (完整題幹)
-            │       ├─ has_review     (需人工審閱)
+            │       ├─ has_review              (需人工審閱)
             │       ├─ arbiter_chosen_source
-            │       └─ arbiter_confidence
+            │       ├─ arbiter_confidence
+            │       ├─ review_status           (0=未審/1=AI校對/2=人工確認)
+            │       ├─ review_priority         (1-confidence，越低越優先)
+            │       ├─ raw_stem_text           (原始OCR題幹，供比對)
+            │       └─ crop_path              (題目截圖路徑，review_tool用)
             │
             ├─ options ← 選擇題選項
             │       ├─ question_id (FK)
@@ -409,6 +437,59 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 - **SQLite**（Python 內建 `sqlite3`）：無需額外安裝，適合單機題庫
 - 若未來需要多人共用或網頁調用，再遷移至 PostgreSQL
+
+---
+
+### 階段重新規劃（2026-04-20，參照 suggestion_3.md AI 建議）
+
+#### 現有發展方向評估
+
+| 建議方向 | 目前狀態 | 符合程度 |
+|---------|---------|---------|
+| Marker 作為 OCR 基礎（80% 準確率） | ✅ Phase 1–3 選定，Phase 4 驗證 | ✅ 完全符合 |
+| VLM 自動校對（`--correct` / `--vision-rebuild`） | ✅ Phase 4.5–4.6 已實作 | ✅ 完全符合 |
+| arbiter_confidence + has_review 欄位 | ✅ Phase 4.6 entity 已附加，Phase 5 DB 已存入 | ✅ 完全符合 |
+| HITL 審核流程狀態機（review_status 0/1/2） | ⚠️ DB schema 已補強（Phase 5.4），但介面未建 | 🔶 Schema 已就緒，UI 待建 |
+| 原始 OCR 保留（raw_stem_text）供比對 | ✅ Phase 5.4 補入 | ✅ 完全符合 |
+| 人工審核介面（圖 + 可編輯文字框） | ❌ 尚未實作 | ❌ 缺口 → Phase 5.5 |
+| SQL 分流邏輯（信心度門檻自動標記） | ✅ Phase 5.4 匯入時自動計算 review_priority | ✅ 已內建 |
+
+#### 實行難點
+
+| 難點 | 說明 |
+|------|------|
+| `crop_path` 生成 | 題目區域截圖需 `fitz` 根據 entity bbox 裁切並儲存；review_tool 需在顯示前先執行此步驟 |
+| `review_status = 2` 回寫 | 人工確認後需 `UPDATE questions SET review_status=2 WHERE id=?`；需 DB write 權限（GUI 開發時注意） |
+| 題目跨頁 bbox | `crop_path` 截圖對跨頁題目需多頁拼接或只截題幹所在頁 |
+| 題組子題展示（Phase 6） | 會考題本引導文 + 子題的父子關係需 `parent_group_id` 支援；Phase 5 暫不實作 |
+
+#### 重新規劃的子階段
+
+| 子階段 | 任務 | 狀態 |
+|--------|------|------|
+| Phase 5.1 | DB 初始化 + 入庫程式 | ✅ 結案 |
+| Phase 5.2 | CLI 出庫 + 出庫 GUI（樣本 Listbox + 單題瀏覽） | ✅ 結案 |
+| Phase 5.3 | GUI LaTeX → Unicode 轉換 + 結構化排版 | ✅ 結案 |
+| Phase 5.4 | Schema 補強（HITL 欄位：review_status / review_priority / raw_stem_text / crop_path） | ✅ 結案 |
+| Phase 5.5 | `review_tool.py` — HITL 審核介面（題目原圖 + 可編輯文字框，review_status 回寫） | ⏳ 下一步 |
+| Phase 6 | 會考題本擴展（題組 / 單欄版型 / CAP.yaml） | ⏳ 待規劃 |
+
+#### Phase 5.5 設計草案（`review_tool.py`）
+
+目標：對 `review_status = 0` 的題目，讓使用者快速比對截圖與 OCR 文字並確認 / 修改。
+
+```
+操作流程：
+  1. 載入 DB → 依 review_priority ASC 排列（信心度最低的先審）
+  2. 顯示題目截圖（crop_path）+ raw_stem_text（原始）+ stem_text（AI 校後）
+  3. 使用者在可編輯文字框修改 stem_text
+  4. 按確認 → UPDATE questions SET stem_text=?, review_status=2 WHERE id=?
+  5. 若 crop_path 為 NULL → 即時裁切（fitz + entity bbox）並儲存
+
+介面方案（優先順序）：
+  方案 A：tkinter（零依賴，與 db_exporter_gui.py 一致）
+  方案 B：簡單 CLI `python src/review_tool.py --id 123`（自動彈出截圖，等待輸入）
+```
 
 ---
 

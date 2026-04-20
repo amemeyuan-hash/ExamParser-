@@ -82,6 +82,25 @@ def import_entities(
         arbiter_source     = arbiter.get('chosen_source')
         arbiter_confidence = arbiter.get('confidence')
 
+        # HITL 工作流欄位
+        # review_status：有信心度且 >= 0.95 → 1 (AI已校對)，否則 → 0 (未審)
+        if arbiter_confidence is not None and arbiter_confidence >= 0.95:
+            review_status = 1
+        else:
+            review_status = 0
+        # review_priority：越低越需要優先人工審核（信心度未知時設為最高優先 1.0）
+        review_priority = round(1.0 - (arbiter_confidence or 0.0), 4)
+
+        # raw_stem_text：Marker 原始 OCR 題幹（corrected 之前的版本）
+        # 優先取 stem 的原始 content；次取第一個 continuation 的 content
+        stem_block = entity.get('stem') or {}
+        raw_stem = stem_block.get('content')
+        if not raw_stem:
+            continuations = entity.get('continuations') or []
+            if continuations:
+                raw_stem = continuations[0].get('content')
+        raw_stem_text = raw_stem or None
+
         # ── questions ──
         try:
             cursor = conn.execute(
@@ -89,12 +108,14 @@ def import_entities(
                 INSERT INTO questions
                     (source_id, question_no, section_id, section_label,
                      question_type, page, stem_text,
-                     has_review, arbiter_chosen_source, arbiter_confidence)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     has_review, arbiter_chosen_source, arbiter_confidence,
+                     review_status, review_priority, raw_stem_text, crop_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (source_id, question_no, section_id, section_label,
                  question_type, page, stem_text,
-                 has_review, arbiter_source, arbiter_confidence),
+                 has_review, arbiter_source, arbiter_confidence,
+                 review_status, review_priority, raw_stem_text, None),
             )
             question_id = cursor.lastrowid
             stats['inserted'] += 1

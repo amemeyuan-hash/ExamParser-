@@ -24,7 +24,7 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*目前斷點：\*\* Phase 4.7 完成（2026-04-17）。Section 標記（`assign_section_ids()`）實作完成，review Word 加入 Heading 2 section 分組顯示。**下一步：人工核對 sample2/sample4 review Word（20260417_01 重跑）→ sample5 幾何圖補建 → Phase 5 SQL 入庫規劃。**
+&#x20;  - \*\*目前斷點：\*\* Phase 5.4 完成（2026-04-20）。HITL Schema 補強完成（questions 資料表新增 `review_status` / `review_priority` / `raw_stem_text` / `crop_path`），`db_importer.py` 匯入時自動計算 HITL 欄位。**下一步：刪除 is_test 測試資料 → 重新匯入正式實驗資料（確認 HITL 欄位正確）→ Phase 5.5 `review_tool.py` 審核介面。**
 
 &#x20;  - \*\*Phase 4 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
 
@@ -54,5 +54,7 @@
 
 \- \*\*Phase 4 (結案):\*\* Role 分類、實體聚合、OCR 驗證、Vision 自動修正（`--correct`）、Form 塌縮補救（`--rescue-forms`）、多源交叉驗證（`--vision-rebuild`）、Section 標記（`assign_section_ids()`）均已實作。sample1（22 題）、sample2 HA114（10 題，8 道仲裁修復，信心度 0.93–0.97）驗證通過。殘留問題（ResultArbiter key、精熟題 section 誤歸）留至 Phase 5 視需求處理。
 
-\- \*\*Phase 5 (Next):\*\* SQL 題庫入庫（`question_entities.json` → SQLite）。先決條件：人工核對 sample2/sample4 review Word + sample5 幾何圖補建（`--doclayout`）。
+\- \*\*Phase 5 (進行中):\*\* SQL 題庫入庫完成（5.1–5.4 結案）。Phase 5.5 下一步：`src/review_tool.py` — HITL 審核介面（依 `review_priority` 排序，顯示題目截圖 + 可編輯 `stem_text`，確認後寫回 `review_status=2`）。
+
+\- \*\*HITL Schema 欄位（Phase 5.4 新增）：\*\* `questions` 資料表含 `review_status`（0/1/2 狀態機）、`review_priority`（1-confidence）、`raw_stem_text`（原始 OCR）、`crop_path`（截圖路徑）。`db_importer.py` 匯入時自動填入前三欄；`crop_path` 由 `review_tool.py` 填入。
 

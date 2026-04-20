@@ -1,5 +1,5 @@
 # src/db_exporter_gui.py
-# Phase 5.3：出庫視窗介面（tkinter，零額外依賴）
+# Phase 5.3（改版）：出庫視窗介面 — 單題瀏覽 + 勾選匯出
 #
 # 用法：
 #   python src/db_exporter_gui.py
@@ -11,13 +11,14 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext
 
 # 確保 src/ 在 import 路徑（直接執行時需要）
-_SRC_DIR     = os.path.dirname(os.path.abspath(__file__))
+_SRC_DIR      = os.path.dirname(os.path.abspath(__file__))
 _PROJECT_ROOT = os.path.dirname(_SRC_DIR)
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
@@ -43,6 +44,129 @@ _TYPES = [
     ("calculation", "計算題"),
 ]
 
+# 題型縮寫（已選清單顯示用）
+_TYPE_SHORT = {
+    "choice":      "選",
+    "fill_in":     "填",
+    "calculation": "計",
+    None:          "?",
+}
+
+# ── 瀏覽窗格顯示用 regex（與 DbExporter 同邏輯，無需實例）────────────────────
+
+_STEM_PREFIX_RE = re.compile(r'^[()（）\s]*\d+[\.\．]\s*')
+_OPT_PREFIX_RE  = re.compile(r'^[（(]\s*[A-Da-d甲乙丙丁]\s*[)）]\s*')
+
+# ── LaTeX → Unicode 轉換 ─────────────────────────────────────────────────────
+
+_LATEX_SYMBOLS: dict[str, str] = {
+    # 運算
+    'times': '×', 'div': '÷', 'pm': '±', 'mp': '∓',
+    'cdot': '·', 'cdots': '⋯', 'ldots': '…',
+    # 比較
+    'leq': '≤', 'geq': '≥', 'neq': '≠', 'approx': '≈',
+    'sim': '∼', 'cong': '≅', 'equiv': '≡',
+    # 幾何
+    'angle': '∠', 'triangle': '△', 'perp': '⊥', 'bot': '⊥', 'parallel': '∥',
+    # 根號（無 radicand 展開）
+    'sqrt': '√',
+    # 度、無窮
+    'circ': '°', 'infty': '∞',
+    # 集合
+    'in': '∈', 'notin': '∉', 'cup': '∪', 'cap': '∩', 'emptyset': '∅',
+    'subset': '⊂', 'supset': '⊃',
+    # 希臘字母
+    'alpha': 'α', 'beta': 'β', 'gamma': 'γ', 'delta': 'δ', 'epsilon': 'ε',
+    'theta': 'θ', 'pi': 'π', 'phi': 'φ', 'sigma': 'σ', 'lambda': 'λ',
+    'mu': 'μ', 'nu': 'ν', 'xi': 'ξ', 'rho': 'ρ', 'omega': 'ω',
+    # 箭頭
+    'rightarrow': '→', 'leftarrow': '←', 'Rightarrow': '⇒', 'Leftarrow': '⇐',
+    'leftrightarrow': '↔',
+    # 邏輯 / 其他
+    'because': '∵', 'therefore': '∴', 'forall': '∀', 'exists': '∃',
+    'neg': '¬', 'land': '∧', 'lor': '∨',
+}
+
+_SUP_MAP = str.maketrans('0123456789+-n', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ')
+_SUB_MAP = str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
+
+
+def _convert_expr(s: str) -> str:
+    """轉換單一 LaTeX 運算式（不含 $ 分隔符）為 Unicode 可讀文字。"""
+    # 0. 標記 LaTeX 換行 \\ → 臨時佔位，避免後續反斜線解析混淆
+    s = re.sub(r'\\\\', '\x00', s)
+
+    # 1. \begin{cases}...\end{cases} → ⎨ row1 / row2
+    def _expand_cases(m: re.Match) -> str:
+        rows = [r.strip() for r in re.split(r'\x00', m.group(1)) if r.strip()]
+        return '⎨ ' + ' / '.join(rows)
+    s = re.sub(r'\\begin\{cases\}(.*?)\\end\{cases\}', _expand_cases, s, flags=re.DOTALL)
+
+    # 2. ^\circ → °（在符號表之前處理，確保後續不誤解析）
+    s = re.sub(r'\^\{?\\circ\}?', '°', s)
+
+    # 3. 符號替換（長命令優先，防止 \le 干擾 \leq）
+    #    必須在展開 \overline / \frac 之前執行：
+    #    \overline{AC}\bot\overline{BC} 中的 \bot 後接反斜線（非字母），可正確匹配；
+    #    若先展開 \overline，結果為 AC\botBC，\bot 後接字母 B，lookahead 阻擋替換。
+    for cmd, uni in sorted(_LATEX_SYMBOLS.items(), key=lambda x: -len(x[0])):
+        s = re.sub(r'\\' + re.escape(cmd) + r'(?![a-zA-Z])', uni, s)
+
+    # 4. 處理 ^° 殘留（\circ 在 {} 內被替換後留下的 ^{°} 形式）
+    s = re.sub(r'\^\{?°\}?', '°', s)
+
+    # 5. \frac{a}{b} → a/b（僅展開一層）
+    s = re.sub(r'\\frac\{([^{}]*)\}\{([^{}]*)\}', r'\1/\2', s)
+
+    # 6. \overline{...} → 保留內容（去掉命令）
+    s = re.sub(r'\\overline\{([^{}]*)\}', r'\1', s)
+
+    # 7. \sqrt{...} → √(...)；\sqrt x → √x
+    s = re.sub(r'\\sqrt\{([^{}]+)\}', r'√(\1)', s)
+    s = re.sub(r'\\sqrt\s+(\S)',       r'√\1',    s)
+
+    # 8. ^{...} / ^x → Unicode 上標
+    s = re.sub(r'\^\{([^{}]+)\}', lambda m: m.group(1).translate(_SUP_MAP), s)
+    s = re.sub(r'\^([0-9+\-n])',   lambda m: m.group(1).translate(_SUP_MAP), s)
+
+    # 9. _{...} / _x → Unicode 下標
+    s = re.sub(r'_\{([^{}]+)\}', lambda m: m.group(1).translate(_SUB_MAP), s)
+    s = re.sub(r'_([0-9])',       lambda m: m.group(1).translate(_SUB_MAP), s)
+
+    # 10. 剩餘帶 {} 的未知命令 → 保留括號內容；不帶 {} → 刪除
+    s = re.sub(r'\\[a-zA-Z]+\{([^{}]*)\}', r'\1', s)
+    s = re.sub(r'\\[a-zA-Z]+', '', s)
+
+    # 11. 清理殘留括號、換行佔位、多餘空白
+    s = s.replace('{', '').replace('}', '')
+    s = s.replace('\x00', ' ')
+    s = re.sub(r'  +', ' ', s).strip()
+    return s
+
+
+def latex_to_unicode(text: str) -> str:
+    """
+    將文字中的 $...$ 與 $$...$$ 轉換為 Unicode 可讀形式。
+    $$...$$ 整塊以 〔式：...〕 包裝；$...$ 行內直接替換。
+    無法轉換的殘餘仍原樣顯示（基本符號已替換）。
+    """
+    if not text:
+        return text
+
+    # 先處理 $$...$$（多行顯示型公式）
+    text = re.sub(
+        r'\$\$(.*?)\$\$',
+        lambda m: f'〔式：{_convert_expr(m.group(1))}〕',
+        text, flags=re.DOTALL,
+    )
+    # 再處理 $...$ 行內公式
+    text = re.sub(
+        r'\$([^$\n]+?)\$',
+        lambda m: _convert_expr(m.group(1)),
+        text,
+    )
+    return text
+
 
 # ── 主視窗 ───────────────────────────────────────────────────────────────────
 
@@ -51,7 +175,7 @@ class ExporterApp(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("ExamParser 出庫工具")
-        self.minsize(820, 560)
+        self.minsize(860, 580)
         self.resizable(True, True)
 
         # ── 狀態變數 ──
@@ -60,16 +184,21 @@ class ExporterApp(tk.Tk):
         self.nos_var          = tk.StringVar()
         self.include_test_var = tk.BooleanVar(value=False)
         self.status_var       = tk.StringVar(value="就緒")
+        self.select_var       = tk.BooleanVar(value=False)
         self.type_vars: dict[str, tk.BooleanVar] = {
             k: tk.BooleanVar(value=True) for k, _ in _TYPES
         }
+
+        # ── 題目資料 ──
+        self._questions: list[dict] = []
+        self._current_idx: int = 0
+        self._selected: set[int] = set()  # 已選題目的 index（對應 _questions）
 
         # ── UI 建構 ──
         self._build_top()
         self._build_main()
         self._build_bottom()
 
-        # 初始載入 DB
         self._load_db()
 
     # ── 頂列：資料庫路徑 ─────────────────────────────────────────────────────
@@ -89,7 +218,7 @@ class ExporterApp(tk.Tk):
             side=tk.LEFT, padx=(2, 0)
         )
 
-    # ── 主體：左篩選 + 右預覽（PanedWindow）──────────────────────────────────
+    # ── 主體：左篩選 + 右瀏覽（PanedWindow）─────────────────────────────────
 
     def _build_main(self):
         pane = tk.PanedWindow(self, orient=tk.HORIZONTAL, sashwidth=5, sashrelief=tk.FLAT)
@@ -98,10 +227,10 @@ class ExporterApp(tk.Tk):
         left  = tk.Frame(pane, width=270)
         right = tk.Frame(pane)
         pane.add(left,  minsize=220, stretch="never")
-        pane.add(right, minsize=320, stretch="always")
+        pane.add(right, minsize=380, stretch="always")
 
         self._build_filters(left)
-        self._build_preview(right)
+        self._build_browser(right)
 
     # ── 左側：篩選條件 ───────────────────────────────────────────────────────
 
@@ -116,24 +245,20 @@ class ExporterApp(tk.Tk):
                 tf, text=label, variable=self.type_vars[key], font=_FONT_UI
             ).pack(anchor=tk.W)
 
-        # ── 版型 ──
-        vf = tk.LabelFrame(parent, text=" 版型（多選；空白=全部）", font=_FONT_BOLD, padx=6, pady=4)
-        vf.pack(fill=tk.X, padx=6, pady=2)
-        self.version_listbox = tk.Listbox(
-            vf, selectmode=tk.MULTIPLE, font=_FONT_UI, height=3, exportselection=False
+        # ── 樣本（多選；空白=全部）──
+        sf = tk.LabelFrame(
+            parent, text=" 樣本（多選；空白=全部）", font=_FONT_BOLD, padx=6, pady=4
         )
-        self.version_listbox.pack(fill=tk.X)
-
-        # ── 場次 ──
-        rf = tk.LabelFrame(parent, text=" 場次（多選；空白=全部）", font=_FONT_BOLD, padx=6, pady=4)
-        rf.pack(fill=tk.X, padx=6, pady=2)
-        self.rundir_listbox = tk.Listbox(
-            rf, selectmode=tk.MULTIPLE, font=_FONT_UI, height=3, exportselection=False
+        sf.pack(fill=tk.X, padx=6, pady=2)
+        self.source_listbox = tk.Listbox(
+            sf, selectmode=tk.MULTIPLE, font=_FONT_UI, height=4, exportselection=False
         )
-        self.rundir_listbox.pack(fill=tk.X)
+        self.source_listbox.pack(fill=tk.X)
 
         # ── 題號範圍 ──
-        nf = tk.LabelFrame(parent, text=" 題號範圍（如 1-5,8,10；留空=全部）", font=_FONT_BOLD, padx=6, pady=4)
+        nf = tk.LabelFrame(
+            parent, text=" 題號範圍（如 1-5,8,10；留空=全部）", font=_FONT_BOLD, padx=6, pady=4
+        )
         nf.pack(fill=tk.X, padx=6, pady=2)
         tk.Entry(nf, textvariable=self.nos_var, font=_FONT_UI).pack(fill=tk.X)
 
@@ -157,19 +282,83 @@ class ExporterApp(tk.Tk):
             side=tk.LEFT, padx=(4, 0)
         )
 
-    # ── 右側：預覽區 ─────────────────────────────────────────────────────────
+    # ── 右側：單題瀏覽區 + 已選清單 ─────────────────────────────────────────
 
-    def _build_preview(self, parent: tk.Frame):
-        pf = tk.LabelFrame(parent, text=" 預覽 ", font=_FONT_BOLD, padx=4, pady=4)
-        pf.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.preview_text = scrolledtext.ScrolledText(
-            pf,
-            font=_FONT_MONO,
+    def _build_browser(self, parent: tk.Frame):
+        # ── 題目瀏覽框架 ──
+        bf = tk.LabelFrame(parent, text=" 題目瀏覽 ", font=_FONT_BOLD, padx=4, pady=4)
+        bf.pack(fill=tk.BOTH, expand=True, padx=4, pady=(4, 2))
+
+        # 導航列
+        nav = tk.Frame(bf)
+        nav.pack(fill=tk.X, pady=(0, 4))
+
+        tk.Button(
+            nav, text="◀ 上一題", font=_FONT_UI, width=8,
+            command=self._prev_question,
+        ).pack(side=tk.LEFT)
+
+        self.nav_label = tk.Label(
+            nav, text="— / —", font=_FONT_BOLD, width=12, anchor=tk.CENTER
+        )
+        self.nav_label.pack(side=tk.LEFT, padx=6)
+
+        tk.Button(
+            nav, text="下一題 ▶", font=_FONT_UI, width=8,
+            command=self._next_question,
+        ).pack(side=tk.LEFT)
+
+        tk.Checkbutton(
+            nav,
+            text="  加入匯出清單",
+            variable=self.select_var,
+            font=_FONT_BOLD,
+            fg="#1a6bbf",
+            command=self._on_select_toggle,
+        ).pack(side=tk.LEFT, padx=(16, 0))
+
+        # 題目顯示區
+        self.question_text = scrolledtext.ScrolledText(
+            bf,
+            font=_FONT_UI,
             state=tk.DISABLED,
             wrap=tk.WORD,
             bg="#fafafa",
+            height=12,
         )
-        self.preview_text.pack(fill=tk.BOTH, expand=True)
+        self.question_text.pack(fill=tk.BOTH, expand=True)
+
+        # 結構化排版 Tag 設定
+        self.question_text.tag_configure(
+            "source",  font=("Microsoft JhengHei", 9),              foreground="#888888")
+        self.question_text.tag_configure(
+            "qno",     font=("Microsoft JhengHei", 13, "bold"))
+        self.question_text.tag_configure(
+            "stem",    font=("Microsoft JhengHei", 10),              spacing1=2)
+        self.question_text.tag_configure(
+            "option",  font=("Microsoft JhengHei", 10),
+                       lmargin1=24, lmargin2=40)
+        self.question_text.tag_configure(
+            "asset",   font=("Microsoft JhengHei", 9, "italic"),     foreground="#555555")
+        self.question_text.tag_configure(
+            "warning", font=("Microsoft JhengHei", 10, "bold"),      foreground="#c0392b")
+        self.question_text.tag_configure(
+            "math",    font=("Courier New", 10),                     foreground="#1a5276")
+
+        # ── 已選清單 ──
+        sel_frame = tk.LabelFrame(
+            parent, text=" 已選清單 ", font=_FONT_BOLD, padx=6, pady=4
+        )
+        sel_frame.pack(fill=tk.X, padx=4, pady=(2, 4))
+        self.selected_label = tk.Label(
+            sel_frame,
+            text="尚未選取任何題目",
+            font=_FONT_UI,
+            anchor=tk.W,
+            wraplength=540,
+            justify=tk.LEFT,
+        )
+        self.selected_label.pack(fill=tk.X)
 
     # ── 底列：按鈕 + 狀態列 ──────────────────────────────────────────────────
 
@@ -178,18 +367,34 @@ class ExporterApp(tk.Tk):
         bar.pack(side=tk.BOTTOM, fill=tk.X)
 
         tk.Button(
-            bar, text="預覽（前 10 題）", font=_FONT_BOLD,
-            width=14, command=self._on_preview,
-        ).pack(side=tk.LEFT, padx=(0, 6))
+            bar, text="載入題目", font=_FONT_BOLD, width=10,
+            command=self._load_questions,
+        ).pack(side=tk.LEFT, padx=(0, 4))
 
         tk.Button(
-            bar, text="匯出", font=_FONT_BOLD,
-            width=8, bg="#4a90d9", fg="white", command=self._on_export,
-        ).pack(side=tk.LEFT, padx=(0, 12))
+            bar, text="全選", font=_FONT_UI, width=6,
+            command=self._select_all,
+        ).pack(side=tk.LEFT, padx=(0, 2))
 
-        tk.Label(bar, textvariable=self.status_var, font=_FONT_UI, anchor=tk.W).pack(
-            side=tk.LEFT, fill=tk.X, expand=True
+        tk.Button(
+            bar, text="清除選取", font=_FONT_UI, width=8,
+            command=self._clear_selection,
+        ).pack(side=tk.LEFT, padx=(0, 10))
+
+        self.export_btn = tk.Button(
+            bar,
+            text="匯出已選（0 題）",
+            font=_FONT_BOLD,
+            width=16,
+            bg="#4a90d9",
+            fg="white",
+            command=self._on_export,
         )
+        self.export_btn.pack(side=tk.LEFT, padx=(0, 12))
+
+        tk.Label(
+            bar, textvariable=self.status_var, font=_FONT_UI, anchor=tk.W
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     # ── 事件：瀏覽 DB ────────────────────────────────────────────────────────
 
@@ -212,16 +417,10 @@ class ExporterApp(tk.Tk):
             return
         try:
             conn = sqlite3.connect(db_path)
-            versions = [
+            sources = [
                 r[0] for r in conn.execute(
-                    "SELECT DISTINCT source_version FROM exam_sources "
-                    "WHERE source_version IS NOT NULL ORDER BY 1"
-                )
-            ]
-            rundirs = [
-                r[0] for r in conn.execute(
-                    "SELECT DISTINCT run_dir FROM exam_sources "
-                    "WHERE run_dir IS NOT NULL ORDER BY 1 DESC"
+                    "SELECT DISTINCT source_file FROM exam_sources "
+                    "WHERE source_file IS NOT NULL ORDER BY 1"
                 )
             ]
             total_q = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
@@ -230,19 +429,15 @@ class ExporterApp(tk.Tk):
             self._set_status(f"❌ 資料庫錯誤：{e}")
             return
 
-        self.version_listbox.delete(0, tk.END)
-        for v in versions:
-            self.version_listbox.insert(tk.END, v)
-
-        self.rundir_listbox.delete(0, tk.END)
-        for r in rundirs:
-            self.rundir_listbox.insert(tk.END, r)
+        self.source_listbox.delete(0, tk.END)
+        for s in sources:
+            self.source_listbox.insert(tk.END, s)
 
         self._set_status(f"就緒 — 共 {total_q} 道題目")
 
-    # ── 事件：預覽 ───────────────────────────────────────────────────────────
+    # ── 事件：載入題目 ───────────────────────────────────────────────────────
 
-    def _on_preview(self):
+    def _load_questions(self):
         db_path = self.db_path_var.get().strip()
         if not os.path.exists(db_path):
             self._set_status("❌ 找不到資料庫，請先載入")
@@ -250,34 +445,75 @@ class ExporterApp(tk.Tk):
         try:
             f = self._build_filter()
             exporter = DbExporter(db_path)
-            questions = exporter.query(f)
-            preview_qs = questions[:10]
-            text = exporter.format_all(preview_qs)
-            if len(questions) > 10:
-                text += f"\n\n…（僅顯示前 10 題，共 {len(questions)} 道）"
-            self._set_preview(text)
-            self._set_status(f"預覽完成 — 符合 {len(questions)} 道題目")
+            self._questions = exporter.query(f)
+            self._current_idx = 0
+            self._selected.clear()
+            self._update_selection_ui()
+            if self._questions:
+                self._show_question(0)
+                self._set_status(f"載入完成 — 共 {len(self._questions)} 道題目，請逐題瀏覽勾選")
+            else:
+                self._set_question_text("（無符合條件的題目）")
+                self.nav_label.configure(text="0 / 0")
+                self._set_status("無符合條件的題目")
         except Exception as e:
-            self._set_status(f"❌ 預覽失敗：{e}")
-            messagebox.showerror("預覽失敗", str(e))
+            self._set_status(f"❌ 載入失敗：{e}")
+            messagebox.showerror("載入失敗", str(e))
 
-    # ── 事件：匯出 ───────────────────────────────────────────────────────────
+    # ── 事件：上一題 / 下一題 ────────────────────────────────────────────────
+
+    def _prev_question(self):
+        if self._questions and self._current_idx > 0:
+            self._current_idx -= 1
+            self._show_question(self._current_idx)
+
+    def _next_question(self):
+        if self._questions and self._current_idx < len(self._questions) - 1:
+            self._current_idx += 1
+            self._show_question(self._current_idx)
+
+    # ── 事件：勾選 ──────────────────────────────────────────────────────────
+
+    def _on_select_toggle(self):
+        if not self._questions:
+            self.select_var.set(False)
+            return
+        idx = self._current_idx
+        if self.select_var.get():
+            self._selected.add(idx)
+        else:
+            self._selected.discard(idx)
+        self._update_selection_ui()
+
+    # ── 事件：全選 / 清除 ────────────────────────────────────────────────────
+
+    def _select_all(self):
+        if not self._questions:
+            return
+        self._selected = set(range(len(self._questions)))
+        self._update_selection_ui()
+        self.select_var.set(True)
+
+    def _clear_selection(self):
+        self._selected.clear()
+        self._update_selection_ui()
+        self.select_var.set(False)
+
+    # ── 事件：匯出已選題目 ───────────────────────────────────────────────────
 
     def _on_export(self):
-        db_path = self.db_path_var.get().strip()
-        if not os.path.exists(db_path):
-            messagebox.showwarning("資料庫不存在", "請先選擇有效的資料庫檔案")
+        if not self._selected:
+            messagebox.showwarning("尚未選取題目", "請先勾選要匯出的題目")
             return
-
         output = self.output_path_var.get().strip()
         if not output:
             messagebox.showwarning("請設定輸出路徑", "請先選擇輸出檔案路徑")
             return
-
+        db_path = self.db_path_var.get().strip()
         try:
-            f = self._build_filter()
+            selected_qs = [self._questions[i] for i in sorted(self._selected)]
             exporter = DbExporter(db_path)
-            result = exporter.export(f, output)
+            result = exporter.export_questions(selected_qs, output)
             messagebox.showinfo(
                 "匯出完成",
                 f"共匯出 {result['questions']} 道題目\n\n{result['output']}",
@@ -306,31 +542,103 @@ class ExporterApp(tk.Tk):
         if path:
             self.output_path_var.set(path)
 
+    # ── 輔助：顯示指定題目（結構化排版 + LaTeX 轉換）───────────────────────────
+
+    def _show_question(self, idx: int):
+        self._render_question(idx)
+
+    def _render_question(self, idx: int):
+        """將題目以結構化 tag 排版寫入瀏覽窗格，LaTeX 轉換為 Unicode。"""
+        q     = self._questions[idx]
+        total = len(self._questions)
+        w     = self.question_text
+
+        w.configure(state=tk.NORMAL)
+        w.delete("1.0", tk.END)
+
+        # 來源資訊（灰色小字）
+        src = (
+            f"[{q.get('source_file', '?')}"
+            f"  版型:{q.get('source_version') or '-'}"
+            f"  場次:{q.get('run_dir') or '-'}"
+            f"  頁:{q.get('page') or '-'}]\n\n"
+        )
+        w.insert(tk.END, src, "source")
+
+        # 題號（大粗體）+ 題幹（正常字型，LaTeX 轉換）
+        no   = q['question_no'] if q['question_no'] is not None else '?'
+        stem = _STEM_PREFIX_RE.sub('', (q['stem_text'] or '').strip())
+        stem = latex_to_unicode(stem)
+        w.insert(tk.END, f"{no}.", "qno")
+        w.insert(tk.END, f"  {stem}\n", "stem")
+
+        # 選項（縮排，LaTeX 轉換）
+        for opt in q['options']:
+            label = opt['label'] or '?'
+            text  = _OPT_PREFIX_RE.sub('', (opt['option_text'] or '').strip())
+            text  = latex_to_unicode(text)
+            w.insert(tk.END, f"({label}) {text}\n", "option")
+
+        # 圖片 / 公式資產（斜體灰色）
+        for asset in q['assets']:
+            if asset['asset_type'] == 'figure':
+                w.insert(tk.END, f"[圖：{asset['file_path']}]\n", "asset")
+            elif asset['asset_type'] == 'equation':
+                eq = latex_to_unicode(asset['file_path'] or '')
+                w.insert(tk.END, f"[式：{eq}]\n", "asset")
+
+        # 審閱警告（紅色粗體）
+        if q['has_review']:
+            w.insert(tk.END, "\n⚠ 本題含 OCR 疑問，建議人工核對\n", "warning")
+
+        w.configure(state=tk.DISABLED)
+        w.yview_moveto(0)   # 捲回頂部
+
+        self.nav_label.configure(text=f"{idx + 1} / {total}")
+        self.select_var.set(idx in self._selected)
+
     # ── 輔助：組建 ExportFilter ───────────────────────────────────────────────
 
     def _build_filter(self) -> ExportFilter:
-        types    = [k for k, _ in _TYPES if self.type_vars[k].get()]
-        versions = [self.version_listbox.get(i) for i in self.version_listbox.curselection()]
-        rundirs  = [self.rundir_listbox.get(i)  for i in self.rundir_listbox.curselection()]
+        types   = [k for k, _ in _TYPES if self.type_vars[k].get()]
+        sources = [self.source_listbox.get(i) for i in self.source_listbox.curselection()]
         nos_spec = self.nos_var.get().strip()
         return ExportFilter(
-            source_versions  = versions,
-            run_dirs         = rundirs,
-            question_types   = types,
-            question_nos     = parse_question_nos(nos_spec) if nos_spec else [],
-            exclude_test     = not self.include_test_var.get(),
+            source_files   = sources,
+            question_types = types,
+            question_nos   = parse_question_nos(nos_spec) if nos_spec else [],
+            exclude_test   = not self.include_test_var.get(),
         )
 
-    # ── 輔助：更新狀態列 / 預覽區 ────────────────────────────────────────────
+    # ── 輔助：更新已選清單 UI ─────────────────────────────────────────────────
+
+    def _update_selection_ui(self):
+        n = len(self._selected)
+        self.export_btn.configure(text=f"匯出已選（{n} 題）")
+        if n == 0:
+            self.selected_label.configure(text="尚未選取任何題目")
+            return
+        parts = []
+        for i in sorted(self._selected):
+            q = self._questions[i]
+            short = _TYPE_SHORT.get(q.get("question_type"), "?")
+            no    = q.get("question_no") or "?"
+            parts.append(f"{short}{no}")
+        summary = "、".join(parts)
+        if len(summary) > 80:
+            summary = summary[:77] + "…"
+        self.selected_label.configure(text=f"已選 {n} 題：{summary}")
+
+    # ── 輔助：更新狀態列 / 題目顯示 ──────────────────────────────────────────
 
     def _set_status(self, msg: str):
         self.status_var.set(msg)
 
-    def _set_preview(self, text: str):
-        self.preview_text.configure(state=tk.NORMAL)
-        self.preview_text.delete("1.0", tk.END)
-        self.preview_text.insert(tk.END, text)
-        self.preview_text.configure(state=tk.DISABLED)
+    def _set_question_text(self, text: str):
+        self.question_text.configure(state=tk.NORMAL)
+        self.question_text.delete("1.0", tk.END)
+        self.question_text.insert(tk.END, text)
+        self.question_text.configure(state=tk.DISABLED)
 
 
 # ── 啟動 ─────────────────────────────────────────────────────────────────────

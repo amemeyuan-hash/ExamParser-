@@ -15,7 +15,7 @@
 | 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
 | 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
 | 第五階段 5.1–5.4 | SQL 題庫入庫 + 出庫 CLI + 出庫 GUI + Schema HITL 補強 | ✅ 結案（2026-04-20） |
-| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ⏳ 下一步 |
+| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ✅ 結案（2026-04-21） |
 | 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
 
 ---
@@ -385,6 +385,22 @@ Step 5（展示）：EntityReviewExporter（--review-word）
   - `db_exporter.py` 新增 `ExportFilter.source_files` 欄位 + `export_questions()` 方法
   - 匯出的 `.txt` 保留原始 LaTeX，僅瀏覽窗格做轉換
 
+- [x] **HITL 審核介面 Phase 5.5（2026-04-21）**：`src/review_tool.py`（新建）
+  - 獨立 tkinter 視窗，依 `review_priority DESC` 排序載入 `review_status < 2` 的待審題目
+  - **左側**：題目截圖 Canvas（帶捲軸）+ 「生成/重新截圖」按鈕
+  - **右側**（由上至下）：原始 OCR（灰底唯讀）→ 最終題幹（可編輯）→ 選項區（choice 題專用）→ 即時預覽（淺綠底）
+  - **確認審核**：同時寫回 `stem_text` + 所有 `options.option_text` + `review_status=2`
+  - **跳過**：不修改 DB，循環跳往下一題
+  - **截圖生成**：讀 `json_path` 取 entity bbox → `fitz` 裁切 PDF（2x, 8pt padding）→ 儲存 `data/output/crops/crop_{id}.png` → 回寫 `crop_path`
+  - **降級**：`fitz` 未安裝時截圖按鈕停用，文字審核功能不受影響
+  - 直接 import `db_exporter_gui.latex_to_unicode` + `_STEM_PREFIX_RE` + `_OPT_PREFIX_RE` 複用，零重複實作
+  - 底部進度統計：「顯示 N 題 / 已審（DB）M 題」即時更新（每次確認後查 DB 計算）
+
+- [x] **review_tool 功能擴充（2026-04-24）**：`src/review_tool.py`（增強，結案）
+  - **試卷篩選 + 重審機制**：頂部新增 `ttk.Combobox`（試卷選擇）+ `Checkbutton`（包含已審核題目）；`_apply_filter()` 動態組 WHERE clause，允許重新審閱 `review_status=2` 題目並更新文字
+  - **選項審閱（選擇題專用）**：`choice` 題動態建立 A/B/C/D 各自的可編輯 Text；「確認審核」同時寫回 `options.option_text`；非選擇題顯示灰色提示，不產生輸入欄
+  - **即時 LaTeX 預覽**：右側底部新增淺綠底預覽窗格；每次按鍵觸發 `<<Modified>>` → `after_idle(_update_preview)` → 套用 `latex_to_unicode()`，格式化為「題幹 + (A/B/C/D) ...」即時顯示
+
 - [x] **Schema 補強 Phase 5.4（2026-04-20）**：`src/db_init.py` + `src/db_importer.py`
   - `questions` 資料表新增 4 個 HITL 工作流欄位：
     - `review_status INTEGER DEFAULT 0` — 0=未審, 1=AI已校對, 2=人工已確認
@@ -471,7 +487,7 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 | Phase 5.2 | CLI 出庫 + 出庫 GUI（樣本 Listbox + 單題瀏覽） | ✅ 結案 |
 | Phase 5.3 | GUI LaTeX → Unicode 轉換 + 結構化排版 | ✅ 結案 |
 | Phase 5.4 | Schema 補強（HITL 欄位：review_status / review_priority / raw_stem_text / crop_path） | ✅ 結案 |
-| Phase 5.5 | `review_tool.py` — HITL 審核介面（題目原圖 + 可編輯文字框，review_status 回寫） | ⏳ 下一步 |
+| Phase 5.5 | `review_tool.py` — HITL 審核介面（題目原圖 + 可編輯文字框，review_status 回寫） | ✅ 結案 |
 | Phase 6 | 會考題本擴展（題組 / 單欄版型 / CAP.yaml） | ⏳ 待規劃 |
 
 #### Phase 5.5 設計草案（`review_tool.py`）

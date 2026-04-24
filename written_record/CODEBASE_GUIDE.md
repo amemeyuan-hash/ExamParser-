@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 5.4，2026-04-20）
+> 目前所在分支：`ocr-experiment`（Phase 5.5 結案，2026-04-24）
 
 ---
 
@@ -925,6 +925,145 @@ python src/db_exporter_gui.py
 | 題號範圍格式錯誤 | `parse_question_nos()` 回傳 `[]`，不限制題號 |
 | 未選取任何題目就點匯出 | `showwarning` 提示，不執行 |
 | 未設定輸出路徑就點匯出 | `showwarning` 提示，不執行 |
+
+---
+
+### `src/review_tool.py` — HITL 人工審核介面（Phase 5.5，2026-04-24 結案）
+
+**依賴：** tkinter（內建）、`fitz`（截圖用，可降級）、`db_exporter_gui`（LaTeX 轉換複用）。
+
+**啟動方式：**
+
+```bash
+# 建議在 venv_marker 環境執行（含 fitz，截圖功能完整）
+python src/review_tool.py
+```
+
+**視窗版面：**
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  ExamParser 人工審核工具（Phase 5.5）                                 │
+├───────────────────────────────────────────────────────────────────────┤
+│  資料庫  [data/database/exam_test.db____________________] [瀏覽][載入]│
+│  PDF目錄 [data/input/___________________________________] [瀏覽]      │
+│  試卷篩選 [全部 ▼]   ☐ 包含已審核題目（status=2）                     │
+├───────────────────────────────────────────────────────────────────────┤
+│  [◀ 上一題]  3 / 45  [下一題 ▶]   信心度: 0.72 ｜ 來源: vision       │
+│  sample2(HA114).pdf  頁2  Q5  【一、選擇題】                          │
+├──────────────────────┬────────────────────────────────────────────────┤
+│  題目截圖（Canvas）   │  ┌─ 原始 OCR（唯讀灰底）──────────────────┐   │
+│                       │  │  raw_stem_text + LaTeX 已轉 Unicode    │   │
+│  [生成/重新截圖]      │  └─────────────────────────────────────── ┘   │
+│                       │  ┌─ 最終題幹（可修改）────────────────────┐   │
+│                       │  │  stem_text 編輯框（白底）               │   │
+│                       │  └────────────────────────────────────────┘   │
+│                       │  ┌─ 選項（選擇題）────────────────────────┐   │
+│                       │  │  A: [可編輯]  B: [可編輯]              │   │
+│                       │  │  C: [可編輯]  D: [可編輯]              │   │
+│                       │  └────────────────────────────────────────┘   │
+│                       │  ┌─ 預覽（LaTeX 已轉換，淺綠底）──────────┐   │
+│                       │  │  題幹可閱讀形式                         │   │
+│                       │  │  (A) 選項A  (B) 選項B  ...             │   │
+│                       │  └────────────────────────────────────────┘   │
+├──────────────────────┴────────────────────────────────────────────────┤
+│  [✓ 確認審核]  [→ 跳過]  ｜  顯示 45 題 / 已審（DB）12 題   就緒... │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+**操作流程：**
+
+1. **載入資料庫**：啟動時自動載入預設路徑。可從「試卷篩選」下拉選擇特定試卷，或勾選「包含已審核題目」重新審閱 `status=2` 的題目。
+
+2. **設定 PDF 目錄**：截圖功能需指向原始 PDF 所在目錄（預設 `data/input/`）；文字審核不需 PDF。
+
+3. **逐題審核**：
+   - 上方灰色區域顯示 **Marker 原始 OCR**（`raw_stem_text`，唯讀）。
+   - 下方白色框為 **AI 校正後題幹**（`stem_text`，可編輯）。
+   - **選擇題**：下方出現 A/B/C/D 各自的可編輯框（`options.option_text`）。
+   - **預覽窗格**：每次按鍵即時更新，顯示 LaTeX 轉換後的可閱讀形式。
+   - 點「生成/重新截圖」→ 讀取 JSON 找 entity bbox → `fitz` 裁切 PDF → 圖片顯示於左側。
+
+4. **確認審核**：點「✓ 確認審核」→ 同時寫回 `stem_text` + 所有 `options.option_text` + `review_status=2`。
+
+5. **跳過**：`review_status` 不變，直接跳往下一題（循環）。
+
+**篩選機制（`_apply_filter()`）：**
+
+```sql
+-- 動態 WHERE（source_file 篩選 + include_reviewed 開關）
+SELECT q.id, q.question_no, q.section_id, q.section_label,
+       q.question_type, q.page, q.stem_text, q.raw_stem_text,
+       q.has_review, q.arbiter_confidence, q.review_status,
+       q.review_priority, q.crop_path,
+       s.source_file, s.source_version, s.run_dir, s.json_path
+FROM questions q JOIN exam_sources s ON s.id = q.source_id
+[WHERE s.source_file = ? AND q.review_status < 2]  -- 動態組合
+ORDER BY q.review_priority DESC, q.id ASC
+```
+
+**截圖生成邏輯（`_generate_crop(q)`）：**
+
+| 步驟 | 說明 |
+|------|------|
+| 1 | 讀取 `exam_sources.json_path`（`question_entities.json`） |
+| 2 | 找 `question_no == q.question_no AND section_id == q.section_id` 的 entity |
+| 3 | 取 `stem.bbox` + `options[].bbox` + `continuations[].bbox` 的聯集矩形 |
+| 4 | 在 `pdf_dir_var` 目錄下找 `source_file` 對應的 PDF |
+| 5 | `fitz.open(pdf) → page[page-1] → get_pixmap(Matrix(2,2), clip=Rect(+8pt padding))` |
+| 6 | `pix.save("data/output/crops/crop_{id}.png")` |
+| 7 | `UPDATE questions SET crop_path = ? WHERE id = ?` |
+
+截圖以 **2x 倍率**、**8pt padding** 儲存（與 `form_rescuer.py` 一致）。
+
+**`ReviewApp` 主要方法：**
+
+| 方法 | 說明 |
+|------|------|
+| `_load_db()` | 連線 → 填充試卷 Combobox → 呼叫 `_apply_filter()` |
+| `_apply_filter()` | 依 `source_var` + `include_reviewed_var` 動態組 SQL，刷新題目清單 |
+| `_show_question(idx)` | 更新導航 + 填文字區 + 呼叫 `_load_options()` + 截圖 + 預覽 |
+| `_load_options(qid, qtype)` | choice → 動態建立 A/B/C/D Text；非 choice → 顯示提示 |
+| `_load_or_generate_crop(q)` | 有 `crop_path` 就讀，無則呼叫 `_generate_crop`（靜默失敗） |
+| `_generate_crop(q)` | JSON 解析 → bbox 聯集 → fitz 截圖 → 儲存 + UPDATE DB |
+| `_display_image(png_path)` | `base64` 讀 PNG → `tk.PhotoImage` → Canvas（含捲軸） |
+| `_on_stem_modified()` | `edit_text` 修改事件 → 重置 modified flag → `after_idle(_update_preview)` |
+| `_on_opt_modified()` | 選項 Text 修改事件 → 同上 |
+| `_update_preview()` | 讀 `edit_text` + `_option_data`，套用 `latex_to_unicode()`，寫入預覽窗格 |
+| `_confirm()` | 寫回 `stem_text` + `options` + `review_status=2`；依篩選模式決定是否移出清單 |
+| `_skip()` | 循環前進，不修改 DB |
+| `_update_progress()` | 查 DB 取 `COUNT(*) WHERE review_status=2` 顯示準確已審數 |
+
+**LaTeX 轉換來源：**
+
+```python
+from db_exporter_gui import latex_to_unicode, _STEM_PREFIX_RE, _OPT_PREFIX_RE
+```
+直接 import 模組頂層函式，不重複實作。預覽格式：`_STEM_PREFIX_RE.sub()` 移除題號前綴；`_OPT_PREFIX_RE.sub()` 移除 `(A)` 等標籤後再加 `(label)` 前綴輸出。
+
+**即時預覽機制（`<<Modified>>` 陷阱）：**
+
+tkinter `Text` 的 `<<Modified>>` 事件只在 modified flag 從 `False → True` 時觸發一次。
+handler 必須呼叫 `widget.edit_modified(False)` 重置，否則後續按鍵不再觸發。
+`after_idle()` 確保在當前事件全部完成後才讀取 widget 內容，避免讀到中間狀態。
+
+**邊界情況處理：**
+
+| 情況 | 處理方式 |
+|------|---------|
+| 資料庫不存在 | 狀態列顯示錯誤，不 crash |
+| 篩選條件下無題目 | Canvas + 文字區顯示「目前篩選條件下無題目」，導航停用 |
+| `fitz` 未安裝 | 截圖按鈕停用；文字審核功能正常運作 |
+| `json_path` 不存在 / 格式錯誤 | Canvas 顯示「JSON 不可用」，文字審核不受影響 |
+| PDF 找不到 | Canvas 顯示「找不到 PDF」，文字審核不受影響 |
+| entity 在 JSON 中找不到 | Canvas 顯示「題目資料不可用」 |
+| 選擇題在 DB 中無選項記錄 | 選項區顯示灰色提示，不 crash |
+| `stem_text` 編輯框留空後點確認 | `showwarning` 提示，不執行寫入 |
+| 視窗中途關閉 | `WM_DELETE_WINDOW` 確保 `_conn.close()` |
+| 切題時預覽 widget 短暫不存在 | `try/except tk.TclError` 靜默忽略 |
+
+**`crop_path` 回寫 DB 機制：**
+截圖成功後自動 `UPDATE questions SET crop_path = ?`，下次開啟工具直接讀取，不重新生成。
 
 ---
 

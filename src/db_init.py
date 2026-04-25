@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS questions (
     question_no             INTEGER,            -- 題號（從 stem_text 解析，可能為 null）
     section_id              INTEGER NOT NULL DEFAULT 0,  -- assign_section_ids() 的全域遞增編號
     section_label           TEXT    NOT NULL DEFAULT '', -- section 標題文字
-    question_type           TEXT,               -- 'choice' | 'fill_in' | 'calculation' | null
+    question_type           TEXT,               -- 'choice' | 'open' | 'open_subquestion' | 'fill_in' | 'calculation' | null
     page                    INTEGER,            -- 題幹所在頁（1-indexed）
     stem_text               TEXT,               -- 合併 continuation 後的完整題幹文字
     has_review              INTEGER NOT NULL DEFAULT 0,  -- 0/1，任一 block needs_review=True
@@ -52,7 +52,13 @@ CREATE TABLE IF NOT EXISTS questions (
     review_priority         REAL,               -- 1 - arbiter_confidence，越低越優先審核
     raw_stem_text           TEXT,               -- Marker 原始 OCR 題幹（校正前，供對照）
     crop_path               TEXT,               -- 題目區域截圖路徑（future review_tool 用，可為 NULL）
-    UNIQUE (source_id, section_id, question_no) -- composite key（同一份題卷內不重複）
+    -- Phase 6 新增：非選擇題父子關係
+    parent_id               INTEGER REFERENCES questions(id) ON DELETE CASCADE,
+                                                -- NULL = 頂層題目；非 NULL = 子題，指向父題 id
+    subquestion_no          INTEGER NOT NULL DEFAULT 0,
+                                                -- 0 = 一般題目或父題；1/2/3 = 子題序號
+    UNIQUE (source_id, section_id, question_no, subquestion_no)
+                                                -- composite key（允許同一 question_no 有多個子題）
 );
 
 -- ============================================================
@@ -82,6 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_questions_source    ON questions (source_id);
 CREATE INDEX IF NOT EXISTS idx_questions_type      ON questions (question_type);
 CREATE INDEX IF NOT EXISTS idx_questions_section   ON questions (source_id, section_id);
 CREATE INDEX IF NOT EXISTS idx_questions_review    ON questions (review_status, review_priority);
+CREATE INDEX IF NOT EXISTS idx_questions_parent    ON questions (parent_id);
 CREATE INDEX IF NOT EXISTS idx_options_question    ON options   (question_id);
 CREATE INDEX IF NOT EXISTS idx_assets_question     ON assets    (question_id);
 """

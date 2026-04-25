@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 5.5 結案，2026-04-24）
+> 目前所在分支：`ocr-experiment`（Phase 5.5 結案；聯立方程式 LaTeX 修正 2026-04-25）
 
 ---
 
@@ -530,6 +530,8 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 
 **偵測項目：** `missing_char`（缺字）/ `broken_latex`（LaTeX 殘缺）/ `incomplete_question`（題目截斷）
 
+`broken_latex` 偵測範圍（2026-04-25 擴充）：括號未閉合、命令截斷（`\fra`、`\sqr`）；**聯立方程式截斷**：`\left\{` 未配對 `\right.`、`\begin{cases}` 未配對 `\end{cases}`、`\begin{matrix}` 未配對 `\end{matrix}`、方程式行數明顯偏少（如聯立方程僅剩一行）。
+
 **不修改 content**，只附加診斷欄位，供人工審閱。
 
 sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(B) ∠` → 應為 `(B) 乙`、負號缺漏。
@@ -629,6 +631,7 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 - 修正結果寫入 `block["corrected_content"]`，原始 `content` 保留不動（供 diff 比對）
 - 每 block 獨立截圖呼叫，提供最精準的視覺 context
 - Vision 模型同 `ai_config.yaml` 指定（`claude-sonnet-4-6` 支援 vision）
+- **SYSTEM_PROMPT（2026-04-25 更新）**：新增聯立方程式格式說明，引導 Vision 輸出標準 `\begin{cases}` 格式（每個方程式以 `\\` 分隔），避免輸出 `\left\{...\right.` 格式 B
 
 **已知系統性問題（待二次驗證解決）：**
 
@@ -877,7 +880,18 @@ python src/db_exporter_gui.py
 | 模組函式 | 說明 |
 |---------|------|
 | `latex_to_unicode(text)` | 頂層入口：依序處理 `$$...$$`（→ `〔式：...〕`）與 `$...$`（直接替換） |
-| `_convert_expr(s)` | 單一運算式轉換，11 步處理流程 |
+| `_convert_expr(s)` | 單一運算式轉換，12 步處理流程 |
+| `_strip_align(text)` | 移除 LaTeX `&` 欄位對齊符號並壓縮連續空白，供聯立方程式展開使用 |
+| `_expand_matrix_system(m)` | 展開格式 B（`\left\{...\right[.)]`）聯立方程式，清除 matrix/array 環境與 `&` 對齊 |
+
+**`_convert_expr()` 處理步驟（2026-04-25 更新）：**
+
+| Step | 說明 |
+|------|------|
+| 0 | `\\\\` → `\x00`（行分隔符暫存） |
+| **0.5（新）** | `\left\{...\right[.)]` → `⎨ r1 / r2`（格式 B 聯立方程式，呼叫 `_expand_matrix_system`） |
+| 1 | `\begin{cases}...\end{cases}` → `⎨ r1 / r2`（格式 A，`&` 對齊符號同時清除） |
+| 2–11 | 分數、根號、符號、上下標、`\overline`/`\underline`、`\text`、清除殘餘命令等 |
 
 **轉換範例：**
 
@@ -891,10 +905,13 @@ python src/db_exporter_gui.py
 | `$\frac{1}{2}$` | `1/2` |
 | `$\overline{AC}\bot\overline{BC}$` | `AC⊥BC` |
 | `$\begin{cases}2x+5y=3\\3x-4y=-9\end{cases}$` | `⎨ 2x+5y=3 / 3x-4y=-9` |
+| `$\begin{cases}y &= 4x+8\\y &= 2x+3\end{cases}$` | `⎨ y = 4x+8 / y = 2x+3`（& 清除） |
+| `$\left\{\begin{matrix}y&=&4x+8\\y&=&2x+3\end{matrix}\right.$` | `⎨ y = 4x+8 / y = 2x+3`（格式 B） |
 | `$$lac{b}{\angle B}$$`（OCR 錯誤） | `〔式：lacb∠ B〕` |
 
 > **關鍵設計**：符號替換（步驟 3）在 `\overline{}` 展開（步驟 6）**之前**執行，
 > 確保 `\overline{AC}\bot\overline{BC}` 中的 `\bot` 後接反斜線而非字母，能被 lookahead 正確匹配。
+> 格式 B（Step 0.5）必須在格式 A（Step 1）前執行，避免 `\begin{matrix}` 殘留干擾後續步驟。
 
 **`ExporterApp` 類別方法：**
 

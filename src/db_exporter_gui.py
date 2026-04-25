@@ -91,14 +91,35 @@ _SUP_MAP = str.maketrans('0123456789+-n', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ'
 _SUB_MAP = str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
 
 
+def _strip_align(text: str) -> str:
+    """移除 LaTeX 矩陣/array 的 & 欄位對齊符號，將連續空白壓縮為單一空格。"""
+    return re.sub(r'  +', ' ', re.sub(r'\s*&\s*', ' ', text)).strip()
+
+
+def _expand_matrix_system(m: re.Match) -> str:
+    """展開 \\left\\{...\\right[.)] 聯立方程式結構（格式 B）。"""
+    content = m.group(1)
+    # 移除 matrix / array 環境標記（保留行內容）
+    content = re.sub(
+        r'\\begin\{(?:matrix|array)[^}]*\}|\\end\{(?:matrix|array)\}',
+        '', content,
+    )
+    # 清除 & 欄位對齊符號
+    rows = [_strip_align(r) for r in re.split(r'\x00', content) if _strip_align(r)]
+    return '⎨ ' + ' / '.join(rows)
+
+
 def _convert_expr(s: str) -> str:
     """轉換單一 LaTeX 運算式（不含 $ 分隔符）為 Unicode 可讀文字。"""
     # 0. 標記 LaTeX 換行 \\ → 臨時佔位，避免後續反斜線解析混淆
     s = re.sub(r'\\\\', '\x00', s)
 
-    # 1. \begin{cases}...\end{cases} → ⎨ row1 / row2
+    # 0.5. \left\{...\right[.)] 聯立方程式（格式 B，含 matrix / array 環境）
+    s = re.sub(r'\\left\\?\{(.*?)\\right[.\)\]]', _expand_matrix_system, s, flags=re.DOTALL)
+
+    # 1. \begin{cases}...\end{cases} → ⎨ row1 / row2（格式 A，同時清除 & 對齊符號）
     def _expand_cases(m: re.Match) -> str:
-        rows = [r.strip() for r in re.split(r'\x00', m.group(1)) if r.strip()]
+        rows = [_strip_align(r) for r in re.split(r'\x00', m.group(1)) if _strip_align(r)]
         return '⎨ ' + ' / '.join(rows)
     s = re.sub(r'\\begin\{cases\}(.*?)\\end\{cases\}', _expand_cases, s, flags=re.DOTALL)
 

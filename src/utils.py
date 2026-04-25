@@ -82,10 +82,11 @@ def assign_section_ids(pages: list) -> None:
             content_str = (b.get("content") or "").strip()
             # 排除純答題空白標記（如「【解】」「【答】」），不論 role 為何
             is_answer_space = bool(_ANSWER_SPACE_PATTERN.match(content_str))
-            # role=="section" 明確標記，或 SectionHeader 但排除 continuation 和答題空白標記
+            # role=="section" 明確標記，或 SectionHeader 但排除 continuation / decoration 和答題空白標記
+            # decoration SectionHeader（如會考說明頁「注意事項:」「請閱讀下列敘述後」）不作節邊界
             is_section = (not is_answer_space) and (
                 role == "section" or
-                (b.get("block_type") == "SectionHeader" and role != "continuation")
+                (b.get("block_type") == "SectionHeader" and role not in ("continuation", "decoration"))
             )
             if is_section:
                 section_id += 1

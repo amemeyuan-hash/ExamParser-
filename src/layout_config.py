@@ -36,6 +36,14 @@ class LayoutConfig:
         return set(self._cfg.get("section_dividers") or [])
 
     @property
+    def section_gate(self) -> str | None:
+        """
+        只在 section_label 含此子字串的節中收集 entity。
+        None 表示不限制（NA114 等不需要此過濾的版型）。
+        """
+        return self._cfg.get("section_gate") or None
+
+    @property
     def ignore_y_max(self):
         """頁首忽略區域的 Y 上限（pt）；None 表示不過濾。"""
         for region in self._cfg.get("ignore_regions") or []:
@@ -78,7 +86,12 @@ class LayoutConfig:
             btype   = b.get("block_type", "")
 
             if btype == "SectionHeader":
-                b["role"] = "section"
+                # 先檢查 decoration_patterns：符合者標為 decoration（防止指示頁 SectionHeader
+                # 誤算為節邊界，例如會考說明頁的「測驗說明:」、「注意事項:」等）
+                if any(pat in content for pat in decoration_pats):
+                    b["role"] = "decoration"
+                else:
+                    b["role"] = "section"
 
             elif btype in ("Text", "ListItem"):
                 # 子標題 pattern（如 "1-1 二元一次方程式"）

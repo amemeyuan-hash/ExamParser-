@@ -24,7 +24,7 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*目前斷點：\*\* Phase 5 全部結案（2026-04-24）。`src/review_tool.py` 已完整具備：試卷篩選 + 重審機制、選擇題選項審閱、即時 LaTeX 預覽。**下一步：刪除 is_test 測試資料 → 重新匯入正式實驗資料 → 啟動 review_tool 進行實際人工審核 → Phase 6 規劃（會考題本擴展）。**
+&#x20;  - \*\*目前斷點：\*\* Phase 6 Steps 0-4 結案（2026-04-25）。113P_Math.pdf 完整驗證：25 選擇題 + 2 非選父題 + 4 子題全部正確入庫，section_gate 過濾說明頁虛假題目。**下一步：Phase 6 Step 5（review_tool.py 群組審閱）+ Step 6（db_exporter_gui.py 父子輸出），或先測試 114P_Math.pdf，再進入 Phase 7（入庫 GUI）。**
 
 &#x20;  - \*\*Phase 4 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
 
@@ -57,4 +57,8 @@
 \- \*\*Phase 5 (結案):\*\* SQL 題庫入庫完成（5.1–5.5 全部結案）。`src/review_tool.py` 完整具備：依 `review_priority DESC` 排序、試卷篩選 + 包含已審核 Combobox + Checkbutton、左側截圖 Canvas、右側 raw_stem_text（唯讀）+ stem_text（可編輯）+ 選項審閱（choice 題專用 A/B/C/D 欄）+ 即時 LaTeX 預覽窗格（淺綠底，每次按鍵更新），確認後同時寫回 `stem_text` + `options.option_text` + `review_status=2`。
 
 \- \*\*HITL Schema 欄位（Phase 5.4 新增）：\*\* `questions` 資料表含 `review_status`（0/1/2 狀態機）、`review_priority`（1-confidence）、`raw_stem_text`（原始 OCR）、`crop_path`（截圖路徑）。`db_importer.py` 匯入時自動填入前三欄；`crop_path` 由 `review_tool.py` 填入。
+
+\- \*\*Phase 6（進行中，Steps 0-4 結案）：\*\* 會考題本格式擴展。已完成：`layout_configs/CAP.yaml`（section_gate / decoration_patterns）；`entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾）；`db_init.py`（parent_id / subquestion_no 欄位）；`db_importer.py`（兩階段匯入）；`utils.py`（assign_section_ids decoration SectionHeader 修正）。剩餘：review_tool.py 群組審閱（Step 5）、db_exporter_gui.py 父子輸出（Step 6）。
+
+\- \*\*Phase 7（待規劃）：\*\* 專案全面視窗介面化。**現有 GUI**：`src/db_exporter_gui.py`（出庫）、`src/review_tool.py`（人工審核）。**計畫新增**：`src/db_importer_gui.py`（入庫 GUI，tkinter，含 PDF 選擇 / 版型選擇 / 管線旗標 / 進度 Log / 背景執行）；`src/launcher.py`（整合啟動器，選用）。
 

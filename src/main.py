@@ -125,6 +125,23 @@ def main():
         with open(json_path, encoding="utf-8") as f:
             pages = json.load(f)
 
+        # --json 模式下若指定 --layout-config，對已載入的 blocks 補套用版型規則
+        # （--input 模式下此步驟在 ExamExtractor 內完成；--json 模式需手動補）
+        if args.layout_config:
+            from layout_config import LayoutConfig
+            cfg_path = args.layout_config
+            if not os.path.isabs(cfg_path):
+                cfg_path = os.path.join(BASE_DIR, cfg_path)
+            lc = LayoutConfig(cfg_path)
+            print(f"[--json] 套用版型配置：{cfg_path}")
+            for page_obj in pages:
+                # 過濾頁首忽略區域
+                page_obj["blocks"] = lc.filter_ignored(page_obj["blocks"])
+                # 為尚未設定 role 的 block 套用版型規則（不覆蓋已有 role）
+                lc.apply_roles(page_obj["blocks"])
+            # 傳遞 section_gate 至 EntityGrouper
+            args._section_gate = lc.section_gate
+
         if args.word:
             _export_word(json_path, args.output_word, image_base_dir=BASE_DIR)
 
@@ -172,6 +189,8 @@ def main():
             cfg_path = os.path.join(BASE_DIR, cfg_path)
         layout_config = LayoutConfig(cfg_path)
         print(f"版型配置：{cfg_path}")
+        # 傳遞 section_gate 至 EntityGrouper（via _run_phase4）
+        args._section_gate = layout_config.section_gate
 
     extractor = ExamExtractor(
         args.input,
@@ -260,7 +279,8 @@ def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
     if args.group:
         print("Phase 4：題目實體聚合中…")
         from entity_grouper import EntityGrouper
-        entities = EntityGrouper().group(pages)
+        _section_gate = getattr(args, "_section_gate", None)
+        entities = EntityGrouper().group(pages, section_gate=_section_gate)
         entity_path = os.path.join(run_dir, "question_entities.json")
         with open(entity_path, "w", encoding="utf-8") as f:
             json.dump(entities, f, ensure_ascii=False, indent=4)

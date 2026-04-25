@@ -6,7 +6,7 @@
 
 將台灣考卷（掃描 PDF）自動化解析，擷取文字、數學公式、幾何圖形，最終輸出為結構化 JSON 與 Word 文件。
 
-**六階段計畫（2026-04-20 修訂）：**
+**八階段計畫（2026-04-25 修訂）：**
 
 | 階段 | 重點任務 | 狀態 |
 |------|---------|------|
@@ -15,8 +15,10 @@
 | 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
 | 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
 | 第五階段 5.1–5.4 | SQL 題庫入庫 + 出庫 CLI + 出庫 GUI + Schema HITL 補強 | ✅ 結案（2026-04-20） |
-| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ✅ 結案（2026-04-21） |
-| 第六階段 | 會考題本格式擴展 | ⏳ 待規劃 |
+| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ✅ 結案（2026-04-24） |
+| 第六階段 | 會考題本格式擴展（多版型 PDF 支援） | ⏳ 進行中 |
+| 第七階段 | 專案全面視窗介面化（入庫 GUI + 整合啟動器） | 📋 待規劃 |
+| 第八階段 | 系統整合測試與正式部署 | 📋 待規劃 |
 
 ---
 
@@ -401,6 +403,13 @@ Step 5（展示）：EntityReviewExporter（--review-word）
   - **選項審閱（選擇題專用）**：`choice` 題動態建立 A/B/C/D 各自的可編輯 Text；「確認審核」同時寫回 `options.option_text`；非選擇題顯示灰色提示，不產生輸入欄
   - **即時 LaTeX 預覽**：右側底部新增淺綠底預覽窗格；每次按鍵觸發 `<<Modified>>` → `after_idle(_update_preview)` → 套用 `latex_to_unicode()`，格式化為「題幹 + (A/B/C/D) ...」即時顯示
 
+- [x] **聯立方程式 LaTeX 辨識改善（2026-04-25）**：修正三個模組，全部通過功能驗證
+  - **`src/db_exporter_gui.py`（顯示層）**：新增 `_strip_align()` 移除 `&` 欄位對齊符號；新增 `_expand_matrix_system()` 處理格式 B（`\left\{...\right.` + matrix/array 環境）；`_convert_expr()` Step 0.5 插入格式 B 正規式；`_expand_cases()` 改用 `_strip_align` 同時清除格式 A 的 `&`
+  - **格式 A** `\begin{cases} y &= 4x+8 \\ y &= 2x+3 \end{cases}` → `⎨ y = 4x+8 / y = 2x+3` ✅
+  - **格式 B** `\left\{\begin{matrix}y&=&4x+8\\y&=&2x+3\end{matrix}\right.` → `⎨ y = 4x+8 / y = 2x+3` ✅
+  - **`src/content_verifier.py`（偵測層）**：`broken_latex` 說明擴充，涵蓋 `\left\{` 未配對 `\right.`、`\begin{matrix}` 未關閉、聯立方程式行數偏少等截斷形式
+  - **`src/ocr_corrector.py`（修正層）**：SYSTEM_PROMPT 新增聯立方程式格式說明，引導 Vision API 輸出標準 `\begin{cases}` 格式
+
 - [x] **Schema 補強 Phase 5.4（2026-04-20）**：`src/db_init.py` + `src/db_importer.py`
   - `questions` 資料表新增 4 個 HITL 工作流欄位：
     - `review_status INTEGER DEFAULT 0` — 0=未審, 1=AI已校對, 2=人工已確認
@@ -509,7 +518,7 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 ---
 
-## 第六階段：會考題本擴展（待規劃）
+## 第六階段：會考題本擴展（進行中）
 
 ### 與一般考卷的關鍵差異
 
@@ -520,8 +529,87 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 | 資訊密度 | 中 | 高（圖文更緊密） |
 | 標題格式 | 「一、選擇題」 | 更複雜的分題說明 |
 
-### 需要的架構調整
+### 完成進度（Steps 0-4，2026-04-25）
 
-1. `layout_configs/CAP.yaml` — 單欄版型配置（`layout.type: single_column`）
-2. Entity Grouper 加入題組邏輯：偵測「引導文」→ 聚合後續子題到同一 `QuestionGroup`
-3. SQL 的 `QuestionGroups` 表在 Phase 5 已預留，此階段直接使用
+| 步驟 | 說明 | 狀態 |
+|------|------|------|
+| Step 0 | 試驗萃取（113P_Math.pdf），確認節標題文字與區塊格式 | ✅ |
+| Step 1 | 新增 `layout_configs/CAP.yaml`（section_gate / decoration_patterns） | ✅ |
+| Step 2 | 擴充 `entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾） | ✅ |
+| Step 3 | 擴充 `db_init.py`（parent_id / subquestion_no 欄位 + 更新 UNIQUE） | ✅ |
+| Step 4 | 擴充 `db_importer.py`（兩階段匯入，parent_id 回填） | ✅ |
+| Step 5 | `review_tool.py` 群組審閱面板 | 📋 待實作 |
+| Step 6 | `db_exporter_gui.py` 父子關係輸出 | 📋 待實作 |
+
+**驗證結果（113P_Math.pdf）：**
+- 選擇題 25 道（q1–q25）全部正確入庫，`question_type=choice` ✓
+- 非選擇題父題 2 道（`type=open`，`parent_id=NULL`）✓
+- 非選擇題子題 4 道（`type=open_subquestion`，`parent_id` 正確指向父題）✓
+- 零筆作答說明頁之虛假題目（section_gate 過濾生效）✓
+
+**關鍵實作細節：**
+- `section_gate: "部分:"` 在 CAP.yaml 中定義；EntityGrouper 只在 section_label 含此字串的節收集題目
+- `assign_section_ids()` 修正：`role="decoration"` 的 SectionHeader 不再作為節邊界（防止「請閱讀下列敘述後」等 SectionHeader 誤分節）
+- NA114/HA114 不受影響（無 `section_gate` 設定，預設收集所有節的題目）
+
+### 架構調整（已完成部分）
+
+1. `layout_configs/CAP.yaml` — 單欄版型配置（section_gate / subsection_pattern / decoration_patterns）
+2. `entity_grouper.py` — SUBQ_REGEX 子題邊界 + 父子關係追蹤 + section_gate 過濾
+3. `db_init.py` — Schema 新增 `parent_id` / `subquestion_no`，UNIQUE 更新
+4. `db_importer.py` — 兩階段匯入，`parent_id` Phase B 回填
+5. `utils.py` — `assign_section_ids()` 修正 decoration SectionHeader 誤判
+6. `layout_config.py` — 新增 `section_gate` 屬性
+7. `src/main.py` — `--json` 模式傳遞 `section_gate` 至 EntityGrouper
+
+---
+
+## 第七階段：專案全面視窗介面化（待規劃）
+
+### 目標
+
+將所有需要人工操作的管線步驟統一為視窗介面，消除對命令列的依賴，降低非技術使用者的操作門檻。
+
+### 現有視窗介面
+
+| 工具 | 檔案 | 功能 |
+|------|------|------|
+| 出庫 GUI | `src/db_exporter_gui.py` | 篩選題目、預覽、匯出 Word |
+| 人工審核 | `src/review_tool.py` | 題目截圖、LaTeX 預覽、人工校正 |
+
+### 計畫新增：入庫 GUI（`src/db_importer_gui.py`）
+
+**功能需求：**
+
+| 功能 | 說明 |
+|------|------|
+| PDF 選擇 | 拖放或瀏覽，支援多份 PDF 批次選取 |
+| 版型選擇 | Combobox 列出 `layout_configs/` 下所有 YAML |
+| 管線選項 | Checkbutton 控制各 Phase 4 旗標（`--classify`、`--verify`、`--correct`、`--group`、`--vision-rebuild`） |
+| 進度顯示 | 即時捲動 Log 窗格，顯示各步驟輸出 |
+| DB 路徑 | Entry 指定目標 SQLite 檔案，預設 `data/examdb.sqlite` |
+| 執行 / 中止 | 背景執行管線（`threading`），支援中止按鈕 |
+
+**設計原則：**
+- 與現有 `src/main.py` CLI 管線共用底層邏輯，GUI 只負責組裝參數並呼叫
+- tkinter（零依賴，與出庫 GUI 一致）
+- 視窗大小與佈局參考 `db_exporter_gui.py` 風格
+
+### 整合啟動器（選項，Phase 7 末期評估）
+
+`src/launcher.py`：單一視窗選單，一鍵開啟入庫 GUI / 審核工具 / 出庫 GUI，作為整個系統的統一入口。
+
+---
+
+## 第八階段：系統整合測試與正式部署（待規劃）
+
+### 目標
+
+在完整 GUI 化後，對全部流程進行端對端測試（多份真實考卷），確認跨版型相容性，準備正式使用環境。
+
+### 計畫項目
+
+1. 端對端測試：NA114（雙欄）+ CAP（單欄會考）+ HA114（外框選擇）至少各一份
+2. 錯誤處理補強：GUI 層對各步驟異常給出友善提示（不 crash 到 traceback）
+3. 打包方案評估：`PyInstaller` 單檔可執行檔，或 `requirements.txt` + 安裝說明文件
+4. 使用說明文件：面向非技術使用者的操作手冊（含截圖）

@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 5.5 結案；聯立方程式 LaTeX 修正 2026-04-25）
+> 目前所在分支：`ocr-experiment`（Phase 6 結案；114P_Math 測試通過 2026-04-29；CAP decoration 修正 2026-04-29）
 
 ---
 
@@ -87,6 +87,17 @@ python src/main.py --input data/input/sample1(NA114).pdf \
 python src/main.py --input data/input/sample2(HA114).pdf \
   --run-dir data/output/runs/20260417_01 \
   --rescue-forms --classify --verify --correct --group --vision-rebuild --review-word
+
+# CAP 版型（會考題本，建議不加 --classify；rule_fallback 自動處理選項與子題）
+python src/main.py --input "data/input/會考題本/113P_Math.pdf" \
+  --run-dir data/output/runs/20260425_01 \
+  --layout-config layout_configs/CAP.yaml \
+  --group
+# 重新 --group（不重跑 OCR）：
+python src/main.py \
+  --json data/output/extracted_data.json \
+  --layout-config layout_configs/CAP.yaml \
+  --group
 
 # 沿用既有 JSON，執行 Phase 4 group + review-word（不重跑 OCR 或 AI）
 python src/main.py \
@@ -376,18 +387,28 @@ sort_blocks 採「左欄全部 → 右欄全部」輸出（NA114 yaml 的 `secti
 | 屬性 / 方法 | 說明 |
 |------------|------|
 | `section_dividers` → `set` | 作為 `sort_blocks` full_width 分節點的 content 字串集合 |
+| `section_gate` → `str \| None` | EntityGrouper 的節標籤過濾字串（Phase 6 新增） |
+| `rule_fallback` → `bool` | 啟用 EntityGrouper 的規則備援分類（Phase 6 修正，2026-04-28） |
 | `ignore_y_max` → `float \| None` | 頁首忽略區域的 Y 上限（`y0 < y_max` 的 block 過濾掉） |
 | `filter_ignored(flat_blocks)` | 移除頁首等忽略區域的 block（以 bbox[1] 判斷） |
-| `apply_roles(blocks)` | 依 config 規則設定 `role` 欄位（`"section"` / `"decoration"`），不覆蓋已有值 |
+| `apply_roles(blocks)` | 依 config 規則設定 `role` 欄位（`"section"` / `"decoration"`）；`SectionHeader` 的 decoration 判斷優先覆寫舊有 role，其他型別不覆蓋 |
 
 **`apply_roles()` 規則：**
 
 | block_type | 條件 | 設定 role |
 |-----------|------|----------|
-| `SectionHeader` | 任何 SectionHeader | `"section"` |
-| `Text` / `ListItem` | content 匹配 `subsection_pattern` regex | `"section"` |
-| `Text` / `ListItem` | content 含任一 `decoration_patterns` 字串 | `"decoration"` |
-| `Form` | content 含任一 `decoration_patterns` 字串 | `"decoration"` |
+| `SectionHeader` | content 含任一 `decoration_patterns` | `"decoration"`（**覆寫既有 role**，包含先前標為 `"section"` 的 block） |
+| `SectionHeader` | 其他（無 decoration 匹配且 role 為 None） | `"section"` |
+| `Text` / `ListItem` | content 匹配 `subsection_pattern` regex（role 為 None） | `"section"` |
+| `Text` / `ListItem` | content 含任一 `decoration_patterns`（role 為 None） | `"decoration"` |
+| `Form` | content 含任一 `decoration_patterns`（role 為 None） | `"decoration"` |
+
+> **SectionHeader 覆寫設計（2026-04-29 修正）：**
+> 原設計「已有 role 不覆蓋」導致以下問題：若 OCR 後 `extracted_data.json` 中某 SectionHeader
+> 已被標為 `"section"`（如題組引言），後續更新 `decoration_patterns` 再重跑 `--json --group`
+> 時，該 block 的舊 role 不會被修正，`section_gate` 因而繼續過濾後續題目。
+> 新設計：`SectionHeader` 型別的 `decoration_patterns` 檢查永遠執行，不受 role 已有值影響。
+> 觸發情境：114P_Math `請閱讀下列選文後,回答 24 ~ 25 題` 誤標 section → Q24/Q25 被 section_gate 過濾。
 
 **依賴：** `pyyaml`（`pip install pyyaml`）
 
@@ -406,6 +427,28 @@ decoration_patterns:
   - "答對題數"
 subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 ```
+
+**CAP 版型 YAML（`layout_configs/CAP.yaml`）重要欄位：**
+
+```yaml
+version: "CAP"
+section_gate: "部分:"          # 只在含「部分:」的節中收集題目（過濾說明頁）
+subsection_pattern: "^第[一二三四]部分"
+rule_fallback: true            # 啟用規則備援：role=None 自動識別選項 + 接續文字
+decoration_patterns:
+  - "參考公式"                  # 末頁公式
+  - "請閱讀下列"                # 題組引言（含「敘述後」/「選文後」等變體）
+  # ... 其他說明頁標題
+```
+
+> **`rule_fallback: true` 效果：**
+> 1. `role=None` 且內容符合 `(A)/(B)/(C)/(D)` → 自動歸為選項（不需 AI 分類）
+> 2. `role=None` 且有文字內容 → 合入題幹 `stem_text`（補救題幹截斷問題）
+> 3. 後處理：從 `stem_text` 拆解嵌入式選項（OCR 將題幹 + 選項塞入同一 block 時）
+>
+> **注意**：`rule_fallback` 應在 AI classification（`--classify`）**未執行**時使用；
+> 若已執行 `--classify`，AI 角色優先，`rule_fallback` 對有 AI 角色的 block 無作用。
+> 對於 `$(A)\,\frac{...}$` 等 LaTeX 格式選項，嵌入拆分**不執行**（保留完整 LaTeX）。
 
 ---
 
@@ -476,41 +519,72 @@ subsection_pattern: "^\\d+-\\d+"   # 匹配 "1-1 二元一次方程式"
 
 ---
 
-### `src/entity_grouper.py` — 題目實體聚合（Phase 4）
+### `src/entity_grouper.py` — 題目實體聚合（Phase 4，修正 2026-04-28）
 
-**第四階段新增（2026-04-02，修正 2026-04-03）**
+**第四階段新增（2026-04-02，修正 2026-04-03）**；**Phase 6 擴充（子題偵測）**；**2026-04-28 新增 rule_fallback 模式**
 
 **類別：** `EntityGrouper()`
 
-**`group(pages)` 方法邏輯：**
+**`group(pages, section_gate=None, use_rule_fallback=False)` 方法邏輯：**
 
 ```
 對每個 block：
   section / decoration → 跳過
   AI 標 question_stem 但不符合 STEM_REGEX → 強制降級為 continuation（雙重驗證）
   continuation → 文字合併至 current.stem_text，block 存入 continuations[]
-  STEM_REGEX 通過 → 開新題目實體
-  option → 歸入 options[]
-  figure → 歸入 figures[]
-  equation → 歸入 equations[]
-  其他 → 歸入 extra[]
+  in_open + SUBQ_REGEX + current_parent_no 有值 → 建立子題 entity（Phase 6）
+  STEM_REGEX 通過 + section_gate 過濾 → 開新題目實體
+  ── use_rule_fallback=True 時的備援分類（role=None block）──
+  role=None + OPT_PREFIX_RE 匹配 → 自動歸為 option（不論是否啟用 rule_fallback）
+  role=None + 有文字內容 → 視為 continuation 合入 stem_text（use_rule_fallback=True 時）
+  ──────────────────────────────────────────────────────────────
+  role=option → 歸入 options[]
+  role=figure → 歸入 figures[]
+  role=equation → 歸入 equations[]
+  其他（role=null 未分類）→ 歸入 extra[]
+
+use_rule_fallback=True 時，最後執行後處理：
+  _split_embedded_options()：從 stem_text 拆解嵌入式選項 (A)(B)(C)(D)
+    ← 適用於 OCR 將題幹 + 選項並排在同一 block 的情況
+    ← 不分割 LaTeX 環境內的 $(A)\,...$（負向後顧 (?<!\$) 保護）
 ```
+
+**module-level 正規表達式：**
+
+| 常數 | 模式 | 用途 |
+|------|------|------|
+| `STEM_REGEX` | `^[（(）)\s]*\d+[\.\．]` | 題幹邊界 |
+| `SUBQ_REGEX` | `^[（(]\s*\d+\s*[）)]` | 子題邊界（Phase 6） |
+| `OPT_PREFIX_RE` | `^[（(]\s*[A-D]\s*[)）]` | 選項識別備援（2026-04-28） |
+| `_FIND_A_RE` | `(?<!\$)\s*[（(]\s*A\s*[)）]` | 嵌入選項起始偵測（非 LaTeX） |
+| `_OPT_SEGS_RE` | `([（(]\s*[A-D]\s*[)）])\s*` | 嵌入選項分割 |
+
+**`use_rule_fallback` 設計原則（2026-04-28 新增）：**
+
+- **適用情境**：CAP 版型（會考題本）在未執行 `--classify` 時，絕大多數 block `role=None`
+- **option 識別**：即使未啟用 rule_fallback，`role=None` 且符合 `(A)/(B)/(C)/(D)` 格式的 block 也自動升為 option（全域安全改動）
+- **continuation 合入**：僅在 `use_rule_fallback=True` 時生效，避免影響 NA114/HA114 等有 AI 角色的版型
+- **嵌入選項拆分**：`_split_embedded_options()` 僅在 `use_rule_fallback=True` 時執行，避免破壞其他版型；LaTeX 選項（`$(A)\,...`）不拆分，保留原始 stem_text
+- **觸發方式**：由 `layout_config.py` 的 `rule_fallback` 屬性控制，寫入 `CAP.yaml`
 
 **entity 輸出結構：**
 
 | 欄位 | 說明 |
 |------|------|
 | `question_no` | 從 stem content 解析的題號 |
-| `section_id` | 題目所屬 section 的全域遞增編號（Phase 4.7 新增） |
-| `section_label` | 題目所屬 section 的標題文字（Phase 4.7 新增） |
+| `subquestion_no` | 子題序號（Phase 6）；`null` = 一般題目 |
+| `parent_question_no` | 父題 question_no（Phase 6）；`null` = 頂層題目 |
+| `is_group_header` | True = 非選擇題引導文（Phase 6） |
+| `section_id` | 題目所屬 section 的全域遞增編號（Phase 4.7） |
+| `section_label` | 題目所屬 section 的標題文字（Phase 4.7） |
 | `page` | 題幹所在頁 |
 | `stem` | 原始 block dict（保留 bbox 供溯源） |
 | `stem_text` | 合併 continuation 後的完整題幹文字（Phase 5 SQL 入庫用） |
-| `options` | 選項 blocks |
+| `options` | 選項 blocks（AI 分類 + OPT_PREFIX_RE 備援 + 嵌入拆分） |
 | `figures` | 圖片 blocks |
 | `equations` | 公式 blocks |
 | `continuations` | OCR 碎片化接續 blocks（已合併至 stem_text） |
-| `extra` | role=null 未分類 blocks |
+| `extra` | role=null 未分類 blocks（use_rule_fallback=True 時僅含圖形 figure） |
 | `has_review` | 任一 block needs_review=True |
 | `arbiter` | Phase 4.6 仲裁結果（was_divergent / chosen_source / confidence / reasoning） |
 
@@ -1084,6 +1158,108 @@ handler 必須呼叫 `widget.edit_modified(False)` 重置，否則後續按鍵�
 
 ---
 
+### `src/db_importer_gui.py` — 入庫視窗介面（Phase 7，2026-04-29）
+
+**零額外依賴**（僅使用 Python 內建 `tkinter`）；透過 `subprocess` 呼叫 `venv_marker` 環境的 Python 執行管線，支援背景執行 + 即時 Log 串流。
+
+**啟動方式：**
+
+```bash
+python src/db_importer_gui.py
+```
+
+**視窗版面：**
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  ExamParser 入庫工具（Phase 7）                                   │
+├──────────────────────────────────────────────────────────────────┤
+│ ┌── 輸入設定 ─────────────────────────────────────────────────┐  │
+│ │ PDF 路徑   [________________________________] [瀏覽]         │  │
+│ │ 版型配置   [layout_configs/CAP.yaml_________] [瀏覽] [自動]  │  │
+│ │ 場次目錄   [data/output/runs/20260429_02____] [瀏覽] [自動]  │  │
+│ │ 資料庫     [data/database/exam_test.db______] [瀏覽]         │  │
+│ └─────────────────────────────────────────────────────────────┘  │
+│ ┌── Phase 4 管線旗標 ─────────────────────────────────────────┐  │
+│ │ ☐ --rescue-forms ─ HA114/M 補救   ☐ --classify ─ AI 分類   │  │
+│ │ ☐ --verify ─ AI 審查              ☐ --correct ─ Vision 修正 │  │
+│ │ ☑ --group ─ 規則聚合（必選）      ☐ --vision-rebuild ─ 慢   │  │
+│ │ ☐ 跳過 OCR（沿用現有 extracted_data.json）                   │  │
+│ └─────────────────────────────────────────────────────────────┘  │
+│ ┌── 入庫設定 ─────────────────────────────────────────────────┐  │
+│ │ 版型代號 [CAP__]  備註 [______________________]              │  │
+│ │ ☐ 標記為測試資料 (is_test=1)                                 │  │
+│ └─────────────────────────────────────────────────────────────┘  │
+│ ┌── 進度 Log（深色背景，彩色標注）──────────────────────────────┐ │
+│ │  =====  Stage 1：OCR + Phase 4 管線  =====                   │ │
+│ │  $ python src/main.py --input ... --group                     │ │
+│ │  Recognizing Layout: 100%|████| 13/13                         │ │
+│ │  ✓ Stage 1 完成                                               │ │
+│ │  =====  Stage 2：題庫入庫  =====                              │ │
+│ │  ✓ 入庫完成                                                   │ │
+│ └──────────────────────────────────────────────────────────────┘ │
+├──────────────────────────────────────────────────────────────────┤
+│  [▶ 開始執行]  [■ 中止]   就緒                                   │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**操作流程：**
+
+1. **選擇 PDF**：點「瀏覽」選取 PDF 檔，視窗自動偵測版型代號（CAP/NA114/HA114/M）並填入版型 YAML 路徑。
+2. **確認旗標**：預設只勾 `--group`；HA114/M 版需加 `--rescue-forms`；若有 ANTHROPIC_API_KEY 可勾 `--classify`。
+3. **填入庫設定**：確認版型代號，選填備註，測試資料勾 `is_test`。
+4. **開始執行**：點「▶ 開始執行」→ 背景執行兩個階段 → Log 即時串流。
+5. **完成提示**：Stage 2 成功後彈出 messagebox，建議前往 `review_tool.py` 審核。
+
+**版型自動偵測規則（`_guess_version`）：**
+
+| PDF 檔名包含 | 偵測版型 | 對應 YAML |
+|------------|---------|----------|
+| 3位數字 + `P`（如 `113P`, `114P`） | CAP | `layout_configs/CAP.yaml` |
+| `NA114` | NA114 | `layout_configs/NA114.yaml` |
+| `HA114` | HA114 | （無對應 YAML，手動選） |
+| `(M)` | M | （無對應 YAML，手動選） |
+
+**兩階段管線設計：**
+
+| 階段 | 呼叫 | 說明 |
+|------|------|------|
+| Stage 1 | `python src/main.py` | OCR + Phase 4（含 `--group`） |
+| Stage 2 | `python src/db_importer.py` | 將 `question_entities.json` 入庫 |
+
+Stage 2 僅在 Stage 1 成功（exit=0）且 `question_entities.json` 存在時自動執行。
+
+**「跳過 OCR」模式：**
+勾選後，Stage 1 改用 `--json <rundir>/<pdf_stem>/extracted_data.json` 代替 `--input <pdf>`，不重跑 Marker（節省 5–10 分鐘），適合 `--group` 參數調整後重試。
+
+**Log 色彩對應：**
+
+| 色彩 | 觸發條件 |
+|------|---------|
+| 綠色（`ok`） | 含 `✓`、`完成`、`done`、`已匯入` |
+| 黃色（`warn`） | 含 `warning`、`⚠`、`警告`、`跳過` |
+| 紅色（`error`）| 含 `error`、`Traceback`、`✗`、`找不到`、`失敗` |
+| 藍色（`info`） | 含縮排或 `Phase` 前綴的行 |
+| 紫色粗體（`stage`）| Stage 分隔線與標題 |
+
+**`ImporterApp` 主要方法：**
+
+| 方法 | 說明 |
+|------|------|
+| `_build_paths(parent)` | PDF / 版型 / 場次 / DB 四列路徑輸入 + 瀏覽按鈕 |
+| `_build_flags(parent)` | 6 個管線旗標 Checkbutton + 跳過 OCR 開關 |
+| `_build_import_settings(parent)` | 版型代號、備註、測試資料旗標 |
+| `_build_log(parent)` | 深色 ScrolledText + 5 個色彩 tag |
+| `_on_pdf_changed(*_)` | PDF 路徑變動時自動填版型代號 + YAML 路徑 |
+| `_start()` | 驗證輸入 → 清 Log → 啟動背景 Thread |
+| `_stop()` | 呼叫 `proc.terminate()` 中止子行程 |
+| `_pipeline()` | 背景執行緒：Stage 1 → Stage 2 |
+| `_run_subprocess(cmd)` | `Popen` + `readline` 迴圈串流至 Log，回傳 exit code |
+| `_log(text, tag)` | `root.after(0, ...)` 執行緒安全更新 Log |
+| `_next_rundir()` | 產生 `data/output/runs/YYYYMMDD_NN`（自動遞增避免衝突） |
+
+---
+
 ## 三、使用的 Python 模組
 
 ### Marker（venv_marker / Python 3.11.9）
@@ -1120,8 +1296,12 @@ rendered = converter(pdf_path)
 | 雙欄版型選項被塞入 `question_stem` block | ✅ Phase 4.6 `--vision-rebuild` 已解決 |
 | 有外框選擇題塌縮為 Form（無外框） | ✅ Phase 4 `--rescue-forms` 已解決 |
 | 選項文字遺漏、負號缺失 | ✅ `--correct` 修正，`--vision-rebuild` 二次驗證 |
+| CAP 版型：OCR 將題幹 + 選項塞入同一 block，或選項 block `role=None` | ✅ `rule_fallback: true`（2026-04-28）解決 23/25 道選擇題；Q1 LaTeX 選項保留人工審核，Q4 純圖示選項無法提取 |
+| CAP 版型：題組引言 SectionHeader 因版本措辭差異（「敘述後」vs「選文後」）未被 decoration_patterns 匹配，誤切 section 導致 section_gate 過濾後續題目（114P Q24/Q25） | ✅ `CAP.yaml` 改為 `"請閱讀下列"`（更通用前綴）；`apply_roles()` 修正為對 SectionHeader 的 decoration 判斷永遠優先執行（2026-04-29） |
+| CAP 版型（114P_Math）Q3 缺第 (D) 選項 | ⚠️ Marker OCR miss，p2 原始 block 就只有 (A)(B)(C)；`review_priority=1.0` 於審核工具置頂 | 人工審核補齊 |
 | 孤立字元辨識失敗（`∠`→`乙`）| ⚠️ `--vision-rebuild` 單題截圖可部分改善 | `--second-verify` 待規劃 |
 | 裝飾文字（年班號）仍輸出 | ⚠️ `role="decoration"` 已標注 | Phase 5 過濾 |
 | 多 section 同頁同題號（如填充 Q1 + 計算 Q1）section 標記偶有誤歸 | ⚠️ sort_blocks 空間排序架構限制；精熟題 Q1–Q5 可能歸入計算題 section | 需語意分欄方能根治 |
 | ResultArbiter cross_compare 以 (page, question_no) 為 key | ⚠️ 同頁同號但不同 section 的題目會互相干擾排序 | 待更新為 (section_id, question_no) |
 | `--layout-config` 版型必須與樣本版型匹配 | ⚠️ NA114.yaml 的 y_max=45 若套用至 HA114/M 版，會誤刪 y<45 的合法 section block | 每個版型必須使用對應 YAML，不可混用 |
+| CAP 版型在執行 `--classify` 後再 `--group`：AI 將 `(1)/(2)` 子題標為 `continuation`，導致子題合入父題 stem_text | ⚠️ AI 分類對子題格式理解不足，`rule_fallback` 無法補救（AI 角色優先） | 建議 CAP 版型直接用 `--group`（不加 `--classify`），`rule_fallback` 即可完整處理所有選項與子題 |

@@ -44,6 +44,14 @@ class LayoutConfig:
         return self._cfg.get("section_gate") or None
 
     @property
+    def rule_fallback(self) -> bool:
+        """
+        啟用規則備援分類（無 AI role 時的啟發式處理）。
+        適用於 CAP 版型：無 AI 分類時自動偵測選項格式 + 合入接續文字。
+        """
+        return bool(self._cfg.get("rule_fallback", False))
+
+    @property
     def ignore_y_max(self):
         """頁首忽略區域的 Y 上限（pt）；None 表示不過濾。"""
         for region in self._cfg.get("ignore_regions") or []:
@@ -79,21 +87,20 @@ class LayoutConfig:
         dividers        = self.section_dividers
 
         for b in blocks:
-            if b.get("role") is not None:
-                continue
-
             content = b.get("content") or ""
             btype   = b.get("block_type", "")
 
             if btype == "SectionHeader":
-                # 先檢查 decoration_patterns：符合者標為 decoration（防止指示頁 SectionHeader
-                # 誤算為節邊界，例如會考說明頁的「測驗說明:」、「注意事項:」等）
+                # SectionHeader 的 decoration 判斷永遠優先，即使已有 role（如重跑 --json 時
+                # 版型 YAML 更新，可將先前誤標為 "section" 的引言 block 修正為 "decoration"）
                 if any(pat in content for pat in decoration_pats):
                     b["role"] = "decoration"
-                else:
+                elif b.get("role") is None:
                     b["role"] = "section"
 
             elif btype in ("Text", "ListItem"):
+                if b.get("role") is not None:
+                    continue
                 # 子標題 pattern（如 "1-1 二元一次方程式"）
                 if subsection_pat and re.search(subsection_pat, content):
                     b["role"] = "section"
@@ -102,6 +109,8 @@ class LayoutConfig:
                     b["role"] = "decoration"
 
             elif btype == "Form":
+                if b.get("role") is not None:
+                    continue
                 if any(pat in content for pat in decoration_pats):
                     b["role"] = "decoration"
 

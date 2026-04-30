@@ -42,14 +42,17 @@ _TYPES = [
     ("choice",      "選擇題"),
     ("fill_in",     "填充題"),
     ("calculation", "計算題"),
+    ("open",        "非選擇題（題組）"),
 ]
 
 # 題型縮寫（已選清單顯示用）
 _TYPE_SHORT = {
-    "choice":      "選",
-    "fill_in":     "填",
-    "calculation": "計",
-    None:          "?",
+    "choice":           "選",
+    "fill_in":          "填",
+    "calculation":      "計",
+    "open":             "非選",
+    "open_subquestion": "非選子",
+    None:               "?",
 }
 
 # ── 瀏覽窗格顯示用 regex（與 DbExporter 同邏輯，無需實例）────────────────────
@@ -593,12 +596,22 @@ class ExporterApp(tk.Tk):
         w.insert(tk.END, f"{no}.", "qno")
         w.insert(tk.END, f"  {stem}\n", "stem")
 
-        # 選項（縮排，LaTeX 轉換）
+        # 選擇題選項（縮排，LaTeX 轉換）
         for opt in q['options']:
             label = opt['label'] or '?'
             text  = _OPT_PREFIX_RE.sub('', (opt['option_text'] or '').strip())
             text  = latex_to_unicode(text)
             w.insert(tk.END, f"({label}) {text}\n", "option")
+
+        # 非選擇題子題展開（open 父題附帶 subquestions 列表）
+        _SUBQ_PREFIX_RE = re.compile(r'^[（(]\s*\d+\s*[）)]\s*')
+        for sq in q.get('subquestions', []):
+            sq_no   = sq['subquestion_no']
+            # 去除 stem_text 中已含的子題號前綴
+            sq_stem = _SUBQ_PREFIX_RE.sub('', (sq['stem_text'] or '').strip())
+            sq_stem = latex_to_unicode(sq_stem)
+            w.insert(tk.END, f"  ({sq_no})  ", "option")
+            w.insert(tk.END, f"{sq_stem}\n", "stem")
 
         # 圖片 / 公式資產（斜體灰色）
         for asset in q['assets']:

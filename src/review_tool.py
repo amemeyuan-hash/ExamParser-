@@ -90,7 +90,9 @@ class ReviewApp(tk.Tk):
         self._current_idx: int = 0
         self._conn: sqlite3.Connection | None = None
         self._photo = None                # PhotoImage 引用（防 GC）
-        self._option_data: list[dict] = []  # [{'id', 'label', 'widget'}]，選擇題用
+        self._option_data: list[dict] = []    # [{'id', 'label', 'widget'}]，選擇題用
+        self._subquestion_data: list[dict] = []  # [{'id', 'subq_no', 'widget'}]，非選擇題群組用
+        self._lf_opts: tk.LabelFrame | None = None  # 選項 / 子題 LabelFrame 引用
 
         # ── 篩選狀態 ──
         self.source_var           = tk.StringVar(value="全部")
@@ -261,10 +263,11 @@ class ReviewApp(tk.Tk):
         self.edit_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.edit_text.bind("<<Modified>>", self._on_stem_modified)
 
-        # 下：選項區（選擇題時顯示可編輯選項，非選擇題時顯示提示）
+        # 下：選項區（選擇題）/ 子題區（非選擇題群組）
         lf_opts = tk.LabelFrame(parent, text="選項（選擇題）",
                                  font=_FONT_UI, padx=4, pady=4)
         lf_opts.pack(fill=tk.BOTH, expand=False, padx=6, pady=(3, 3))
+        self._lf_opts = lf_opts   # 保留引用供動態改標題
 
         self._opts_inner = tk.Frame(lf_opts)
         self._opts_inner.pack(fill=tk.BOTH, expand=True)
@@ -353,6 +356,9 @@ class ReviewApp(tk.Tk):
         conditions: list[str] = []
         params:     list      = []
 
+        # 子題永遠不出現在導覽列；由父題群組面板展開顯示
+        conditions.append("q.parent_id IS NULL")
+
         src = self.source_var.get()
         if src != "全部":
             conditions.append("s.source_file = ?")
@@ -392,23 +398,36 @@ class ReviewApp(tk.Tk):
 
     def _load_options(self, question_id: int, question_type: str | None):
         """
-        依題型載入選項至 _opts_inner：
+        依題型載入選項／子題至 _opts_inner：
         - 選擇題（choice）：從 DB 查 options，建立可編輯 Text 列
+        - 非選擇題群組（open）：從 DB 查子題，建立可編輯子題 Text 列
         - 其他題型：顯示灰色提示，不產生可編輯欄位
         """
         # 清除現有子元件與資料
         for w in self._opts_inner.winfo_children():
             w.destroy()
         self._option_data = []
+        self._subquestion_data = []
 
-        if question_type != 'choice':
+        if question_type == 'choice':
+            self._lf_opts.configure(text="選項（選擇題）")
+            self._load_choice_options(question_id)
+
+        elif question_type == 'open':
+            # 非選擇題父題 — 載入子題（open_subquestion）
+            self._lf_opts.configure(text="子題（非選擇題）")
+            self._load_subquestion_widgets(question_id)
+
+        else:
+            self._lf_opts.configure(text="選項（選擇題）")
             tk.Label(
                 self._opts_inner,
                 text="（本題為非選擇題，無選項）",
                 font=_FONT_UI, fg="#aaaaaa",
             ).pack(pady=20)
-            return
 
+    def _load_choice_options(self, question_id: int):
+        """載入選擇題選項（原 _load_options 邏輯抽出）。"""
         try:
             rows = self._conn.execute(
                 "SELECT id, label, option_text FROM options "
@@ -451,6 +470,50 @@ class ReviewApp(tk.Tk):
 
             self._option_data.append({'id': opt_id, 'label': label, 'widget': txt})
 
+    def _load_subquestion_widgets(self, parent_id: int):
+        """載入非選擇題父題的所有子題，建立可編輯文字框。"""
+        try:
+            rows = self._conn.execute(
+                "SELECT id, subquestion_no, stem_text FROM questions "
+                "WHERE parent_id = ? ORDER BY subquestion_no",
+                (parent_id,),
+            ).fetchall()
+        except Exception as e:
+            tk.Label(self._opts_inner, text=f"查詢子題失敗：{e}",
+                     font=_FONT_UI, fg="#cc0000").pack(pady=10)
+            return
+
+        if not rows:
+            tk.Label(
+                self._opts_inner,
+                text="（未找到子題資料）",
+                font=_FONT_UI, fg="#aaaaaa",
+            ).pack(pady=20)
+            return
+
+        for row in rows:
+            sq_id    = row[0]
+            sq_no    = row[1]
+            sq_text  = row[2] or ""
+
+            sq_frame = tk.Frame(self._opts_inner, pady=3)
+            sq_frame.pack(fill=tk.X, padx=2)
+
+            tk.Label(sq_frame, text=f"({sq_no})", font=_FONT_BOLD,
+                     width=4, anchor=tk.NE, fg="#1a5276").pack(side=tk.LEFT, anchor=tk.N, pady=2)
+
+            txt = tk.Text(sq_frame, height=3, wrap=tk.WORD,
+                          font=_FONT_UI, bg="#fff8e7",
+                          relief=tk.SUNKEN, bd=1)
+            sc = tk.Scrollbar(sq_frame, command=txt.yview)
+            txt.configure(yscrollcommand=sc.set)
+            sc.pack(side=tk.RIGHT, fill=tk.Y)
+            txt.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+            txt.insert(tk.END, sq_text)
+            txt.bind("<<Modified>>", self._on_opt_modified)
+
+            self._subquestion_data.append({'id': sq_id, 'subq_no': sq_no, 'widget': txt})
+
     # ─────────────────────────────────────────────────────────────────────────
     # 即時預覽
     # ─────────────────────────────────────────────────────────────────────────
@@ -467,16 +530,16 @@ class ReviewApp(tk.Tk):
         self.after_idle(self._update_preview)
 
     def _update_preview(self):
-        """讀取 edit_text + 所有選項，套用 latex_to_unicode，寫入 preview_text。"""
+        """讀取 edit_text + 選項/子題，套用 latex_to_unicode，寫入 preview_text。"""
         try:
             lines: list[str] = []
 
-            # 題幹
+            # 題幹（父題引導文或一般題幹）
             stem_raw   = self.edit_text.get("1.0", tk.END).strip()
             stem_clean = _STEM_PREFIX_RE.sub('', stem_raw)
             lines.append(latex_to_unicode(stem_clean) or "（空）")
 
-            # 選項（僅選擇題有）
+            # 選擇題選項
             if self._option_data:
                 lines.append("")
                 for opt in self._option_data:
@@ -485,6 +548,16 @@ class ReviewApp(tk.Tk):
                     opt_raw   = opt['widget'].get("1.0", tk.END).strip()
                     opt_clean = _OPT_PREFIX_RE.sub('', opt_raw)
                     lines.append(f"({opt['label']})  {latex_to_unicode(opt_clean)}")
+
+            # 非選擇題子題（群組父題展開）
+            if self._subquestion_data:
+                lines.append("")
+                for sq in self._subquestion_data:
+                    if not sq['widget'].winfo_exists():
+                        continue
+                    sq_raw   = sq['widget'].get("1.0", tk.END).strip()
+                    sq_clean = _STEM_PREFIX_RE.sub('', sq_raw)
+                    lines.append(f"({sq['subq_no']})  {latex_to_unicode(sq_clean)}")
 
             result = "\n".join(lines)
             self.preview_text.configure(state=tk.NORMAL)
@@ -512,12 +585,19 @@ class ReviewApp(tk.Tk):
                 "UPDATE questions SET stem_text = ?, review_status = 2 WHERE id = ?",
                 (text, q['id']),
             )
-            # 一併儲存選項（僅選擇題有 _option_data）
+            # 選擇題選項
             for opt in self._option_data:
                 opt_text = opt['widget'].get("1.0", tk.END).strip()
                 self._conn.execute(
                     "UPDATE options SET option_text = ? WHERE id = ?",
                     (opt_text, opt['id']),
+                )
+            # 非選擇題子題（群組父題：一併寫回各子題 stem_text + review_status=2）
+            for sq in self._subquestion_data:
+                sq_text = sq['widget'].get("1.0", tk.END).strip()
+                self._conn.execute(
+                    "UPDATE questions SET stem_text = ?, review_status = 2 WHERE id = ?",
+                    (sq_text, sq['id']),
                 )
             self._conn.commit()
         except Exception as e:
@@ -625,10 +705,13 @@ class ReviewApp(tk.Tk):
         self.raw_text.configure(state=tk.DISABLED)
         self.edit_text.delete("1.0", tk.END)
 
-        # 清空選項區
+        # 清空選項／子題區
         for w in self._opts_inner.winfo_children():
             w.destroy()
         self._option_data = []
+        self._subquestion_data = []
+        if self._lf_opts:
+            self._lf_opts.configure(text="選項（選擇題）")
         if msg:
             tk.Label(self._opts_inner, text="（無題目）",
                      font=_FONT_UI, fg="#aaaaaa").pack(pady=20)
@@ -711,9 +794,14 @@ class ReviewApp(tk.Tk):
         # ── 找到對應的 entity ──
         target_qno = q.get('question_no')
         target_sid = q.get('section_id')
+        is_group   = (q.get('question_type') == 'open')  # 非選擇題群組父題
+
+        # 父題實體匹配：subquestion_no is None 且 question_no / section_id 吻合
         entity = None
         for e in entities:
-            if e.get('question_no') == target_qno and e.get('section_id') == target_sid:
+            if (e.get('question_no') == target_qno and
+                    e.get('section_id') == target_sid and
+                    e.get('subquestion_no') is None):
                 entity = e
                 break
         if entity is None:
@@ -721,15 +809,21 @@ class ReviewApp(tk.Tk):
 
         # ── 收集所有相關 bbox ──
         bboxes: list[list[float]] = []
-        stem_block = entity.get('stem') or {}
-        if stem_block.get('bbox'):
-            bboxes.append(stem_block['bbox'])
-        for b in entity.get('continuations', []):
-            if b.get('bbox'):
-                bboxes.append(b['bbox'])
-        for b in entity.get('options', []):
-            if b.get('bbox'):
-                bboxes.append(b['bbox'])
+
+        def _add_entity_bboxes(ent: dict):
+            for b in [ent.get('stem') or {}] + ent.get('continuations', []) + ent.get('options', []):
+                if b and b.get('bbox'):
+                    bboxes.append(b['bbox'])
+
+        _add_entity_bboxes(entity)
+
+        # 群組父題：額外收集所有子題 entity 的 bbox（以呈現完整題組）
+        if is_group:
+            for e in entities:
+                if (e.get('parent_question_no') == target_qno and
+                        e.get('section_id') == target_sid):
+                    _add_entity_bboxes(e)
+
         if not bboxes:
             return None
 
@@ -743,6 +837,19 @@ class ReviewApp(tk.Tk):
         pdf_dir = self.pdf_dir_var.get().strip()
         source_file = q.get('source_file') or ''
         pdf_path = os.path.join(pdf_dir, source_file)
+
+        if not os.path.exists(pdf_path):
+            # 備援：往一級子目錄搜尋（例如 data/input/會考題本/113P_Math.pdf）
+            try:
+                for entry in os.scandir(pdf_dir):
+                    if entry.is_dir():
+                        candidate = os.path.join(entry.path, source_file)
+                        if os.path.exists(candidate):
+                            pdf_path = candidate
+                            break
+            except OSError:
+                pass
+
         if not os.path.exists(pdf_path):
             return None
 

@@ -18,6 +18,15 @@ STEM_REGEX = re.compile(r'^[（(）)\s]*\d+[\.\．]')
 # 與選擇題選項 (A)(B)(C)(D) 不衝突（選項用字母，非數字）
 SUBQ_REGEX = re.compile(r'^[（(]\s*\d+\s*[）)]')
 
+# 選項起始格式（用於無 AI 角色時的備援分類）
+# 匹配 (A) / (B) / (C) / (D)（僅限大寫英文字母，避免誤判 ( 甲 ) 等非選項格式）
+OPT_PREFIX_RE = re.compile(r'^[（(]\s*[A-D]\s*[)）]')
+
+# 嵌入式選項偵測：用於從 stem_text 拆分選項（非 LaTeX 環境）
+# 負向後顧 (?<!\$)：確保 (A) 不在 LaTeX 數學環境中（如 $(A)\,\frac{...}）
+_FIND_A_RE   = re.compile(r'(?<!\$)\s*[（(]\s*A\s*[)）]')
+_OPT_SEGS_RE = re.compile(r'([（(]\s*[A-D]\s*[)）])\s*')
+
 
 class EntityGrouper:
     """
@@ -41,13 +50,23 @@ class EntityGrouper:
     }
     """
 
-    def group(self, pages: list, section_gate: str | None = None) -> list:
+    def group(
+        self,
+        pages: list,
+        section_gate: str | None = None,
+        use_rule_fallback: bool = False,
+    ) -> list:
         """
         輸入：extract_raw_data 輸出的 pages（list[{page, blocks}]）。
         輸出：question_entities list。
 
         section_gate：若不為 None，則僅在 section_label 含此子字串的節中收集題目。
                       用途：CAP 版型過濾作答說明頁（'部分:' 只出現在真正的考題節）。
+
+        use_rule_fallback：啟用規則備援分類（適用於無 AI role 標注的 CAP 版型）。
+          - role=None 且內容符合 (A)/(B)/(C)/(D) 格式 → 自動歸類為 option
+          - role=None 且有實際文字內容 → 視為接續（合入 stem_text）
+          - 處理完畢後呼叫 _split_embedded_options()，將嵌入題幹的選項拆解出來
         """
         # 向後相容舊版 JSON（無 section_id）：補算 section 標記（冪等）
         assign_section_ids(pages)
@@ -153,6 +172,22 @@ class EntityGrouper:
                         current_parent_no = current["question_no"]
 
                 elif current is not None:
+                    # ── 規則備援分類（無 AI role 時的啟發式處理）────────────────
+                    if role is None and use_rule_fallback:
+                        if OPT_PREFIX_RE.match(content_str):
+                            # 內容符合 (A)/(B)/(C)/(D) 格式 → 強制歸為選項
+                            role = "option"
+                        elif content_str:
+                            # 有文字但非選項 → 視為接續，合入 stem_text
+                            current["stem_text"] = current["stem_text"] + " " + content_str
+                            current["continuations"].append(b)
+                            if b.get("needs_review"):
+                                current["has_review"] = True
+                            continue
+                    elif role is None and OPT_PREFIX_RE.match(content_str):
+                        # 即使未啟用 rule_fallback，也自動識別選項格式（不破壞現有邏輯）
+                        role = "option"
+
                     # 歸入當前題目
                     if role == "option":
                         current["options"].append(b)
@@ -172,7 +207,62 @@ class EntityGrouper:
         if current:
             entities.append(current)
 
+        if use_rule_fallback:
+            self._split_embedded_options(entities)
+
         return entities
+
+    @staticmethod
+    def _split_embedded_options(entities: list) -> None:
+        """
+        後處理：對 options 仍為空但 stem_text 含嵌入選項 (A)(B)(C)(D) 的 entity，
+        強制從 stem_text 拆解選項並填入 options 清單。
+
+        適用情況：OCR 將題幹 + 選項並排在單一 block（CAP 版型常見）。
+        排除情況：LaTeX 數學環境中的 $(A)\,...$ 不予拆分（保留完整 stem_text）。
+        """
+        for e in entities:
+            if e.get('options'):
+                continue  # 已有選項，跳過
+
+            stem = e.get('stem_text', '')
+            m = _FIND_A_RE.search(stem)
+            if not m:
+                continue  # stem_text 中無嵌入 (A)
+
+            rest = stem[m.start():]
+            # 確認後續確有 (B)(C)(D)
+            if not (re.search(r'[（(]\s*B\s*[)）]', rest) and
+                    re.search(r'[（(]\s*C\s*[)）]', rest) and
+                    re.search(r'[（(]\s*D\s*[)）]', rest)):
+                continue
+
+            # 判斷 stem 截止點：若 (A) 前緊接 $，代表 LaTeX 嵌入，往前多截一個 $
+            split_pos = m.start()
+            if split_pos > 0 and stem[split_pos - 1] == '$':
+                split_pos -= 1
+
+            stem_part = stem[:split_pos].rstrip()
+            opts_raw  = stem[split_pos:].lstrip()
+
+            # 以 (A)/(B)/(C)/(D) 為邊界切分
+            # re.split 含 capturing group 時，分隔符也納入結果清單
+            segs = _OPT_SEGS_RE.split(opts_raw)
+            # segs 結構：['', '(A)', 'text_a', '(B)', 'text_b', '(C)', 'text_c', '(D)', 'text_d']
+            labels = segs[1::2]  # ['(A)', '(B)', '(C)', '(D)']
+            texts  = segs[2::2]  # ['text_a', 'text_b', 'text_c', 'text_d']
+
+            if len(labels) < 4:
+                continue  # 未拆出完整 4 選項，保持不變
+
+            e['stem_text'] = stem_part
+            e['options'] = [
+                {
+                    'role':    'option',
+                    'content': f"{labels[i].strip()} {texts[i].strip()}" if i < len(texts) else labels[i].strip(),
+                }
+                for i in range(4)
+            ]
 
     @staticmethod
     def _parse_no(content: str) -> int | None:

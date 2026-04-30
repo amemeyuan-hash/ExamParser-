@@ -125,6 +125,15 @@ def main():
         with open(json_path, encoding="utf-8") as f:
             pages = json.load(f)
 
+        # 防呆：--classify / --group 需要 extracted_data.json（每個物件含 'blocks' 欄位），
+        # 而非 question_entities.json（每個物件含 'stem_text' 欄位）。
+        if pages and isinstance(pages[0], dict) and 'blocks' not in pages[0]:
+            print("❌ 指定的 JSON 格式不符：")
+            print("   --classify / --verify / --group 需要 extracted_data.json（OCR 原始輸出）")
+            print("   而非 question_entities.json（--group 的輸出結果）")
+            print("   請改用：--json data/output/extracted_data.json")
+            return
+
         # --json 模式下若指定 --layout-config，對已載入的 blocks 補套用版型規則
         # （--input 模式下此步驟在 ExamExtractor 內完成；--json 模式需手動補）
         if args.layout_config:
@@ -139,8 +148,9 @@ def main():
                 page_obj["blocks"] = lc.filter_ignored(page_obj["blocks"])
                 # 為尚未設定 role 的 block 套用版型規則（不覆蓋已有 role）
                 lc.apply_roles(page_obj["blocks"])
-            # 傳遞 section_gate 至 EntityGrouper
-            args._section_gate = lc.section_gate
+            # 傳遞 section_gate / rule_fallback 至 EntityGrouper
+            args._section_gate  = lc.section_gate
+            args._rule_fallback = lc.rule_fallback
 
         if args.word:
             _export_word(json_path, args.output_word, image_base_dir=BASE_DIR)
@@ -189,8 +199,9 @@ def main():
             cfg_path = os.path.join(BASE_DIR, cfg_path)
         layout_config = LayoutConfig(cfg_path)
         print(f"版型配置：{cfg_path}")
-        # 傳遞 section_gate 至 EntityGrouper（via _run_phase4）
-        args._section_gate = layout_config.section_gate
+        # 傳遞 section_gate / rule_fallback 至 EntityGrouper（via _run_phase4）
+        args._section_gate  = layout_config.section_gate
+        args._rule_fallback = layout_config.rule_fallback
 
     extractor = ExamExtractor(
         args.input,
@@ -279,8 +290,13 @@ def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
     if args.group:
         print("Phase 4：題目實體聚合中…")
         from entity_grouper import EntityGrouper
-        _section_gate = getattr(args, "_section_gate", None)
-        entities = EntityGrouper().group(pages, section_gate=_section_gate)
+        _section_gate    = getattr(args, "_section_gate", None)
+        _rule_fallback   = getattr(args, "_rule_fallback", False)
+        entities = EntityGrouper().group(
+            pages,
+            section_gate=_section_gate,
+            use_rule_fallback=_rule_fallback,
+        )
         entity_path = os.path.join(run_dir, "question_entities.json")
         with open(entity_path, "w", encoding="utf-8") as f:
             json.dump(entities, f, ensure_ascii=False, indent=4)

@@ -120,6 +120,9 @@ class DbExporter:
             where.append(f"q.question_no IN ({placeholders})")
             params.extend(f.question_nos)
 
+        # 子題（open_subquestion）不以獨立列顯示；由父題攜帶 subquestions 清單渲染
+        where.append("q.parent_id IS NULL")
+
         where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
 
         sql = f"""
@@ -146,7 +149,7 @@ class DbExporter:
         rows = conn.execute(sql, params).fetchall()
         questions = [dict(r) for r in rows]
 
-        # 附掛 options / assets
+        # 附掛 options / assets / subquestions
         for q in questions:
             qid = q['id']
             q['options'] = [
@@ -161,6 +164,17 @@ class DbExporter:
                     (qid,)
                 )
             ]
+            # 非選擇題父題：附掛子題列表
+            if q.get('question_type') == 'open':
+                q['subquestions'] = [
+                    dict(r) for r in conn.execute(
+                        "SELECT subquestion_no, stem_text FROM questions "
+                        "WHERE parent_id = ? ORDER BY subquestion_no",
+                        (qid,)
+                    )
+                ]
+            else:
+                q['subquestions'] = []
 
         conn.close()
         return questions
@@ -171,9 +185,11 @@ class DbExporter:
     _STEM_PREFIX_RE = re.compile(r'^[()（）\s]*\d+[\.\．]\s*')
     # 清理選項 content 前置標籤（如 "(A)" "（A）"）避免與 label 欄重複
     _OPT_PREFIX_RE  = re.compile(r'^[（(]\s*[A-Da-d甲乙丙丁]\s*[)）]\s*')
+    # 清理子題 stem_text 前置子題號（如 "(1)" "（2）"）避免與格式化時重複輸出
+    _SUBQ_PREFIX_RE = re.compile(r'^[（(]\s*\d+\s*[）)]\s*')
 
     def format_question(self, q: dict) -> str:
-        """將單道題目格式化為純文字。"""
+        """將單道題目格式化為純文字（含非選擇題子題展開）。"""
         lines = []
 
         no = q['question_no'] if q['question_no'] is not None else '?'
@@ -185,6 +201,13 @@ class DbExporter:
             label = opt['label'] or '?'
             text  = self._OPT_PREFIX_RE.sub('', (opt['option_text'] or '').strip())
             lines.append(f"   ({label}) {text}")
+
+        # 非選擇題子題（open 父題攜帶的 subquestions 列表）
+        for sq in q.get('subquestions', []):
+            sq_no   = sq['subquestion_no']
+            # 去除 stem_text 中已含的子題號前綴（如「(1)」），再加格式化前綴
+            sq_stem = self._SUBQ_PREFIX_RE.sub('', (sq['stem_text'] or '').strip())
+            lines.append(f"   ({sq_no}) {sq_stem}")
 
         # 圖片與公式
         for asset in q['assets']:

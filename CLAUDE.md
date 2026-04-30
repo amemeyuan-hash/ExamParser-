@@ -24,7 +24,7 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*目前斷點：\*\* Phase 6 Steps 0-4 結案（2026-04-25）。113P_Math.pdf 完整驗證：25 選擇題 + 2 非選父題 + 4 子題全部正確入庫，section_gate 過濾說明頁虛假題目。**下一步：Phase 6 Step 5（review_tool.py 群組審閱）+ Step 6（db_exporter_gui.py 父子輸出），或先測試 114P_Math.pdf，再進入 Phase 7（入庫 GUI）。**
+&#x20;  - \*\*目前斷點：\*\* Phase 7 入庫 GUI 初版完成（2026-04-29）。`src/db_importer_gui.py` 已實作：PDF 選擇 / 版型自動偵測 / 管線旗標 / 跳過 OCR / 入庫設定 / 彩色 Log / 背景兩階段執行。**待修正（見 `written_record/suggestion_6.md`）：** P1 tqdm 進度條亂碼（TQDM_ASCII + \r 過濾）；P2 API Key 輸入框（--classify/--correct/--vision-rebuild 需要）；P3 持久化 Log 檔（OCR 崩潰後可回溯）。**現有 GUI**：`db_importer_gui.py`（入庫）、`review_tool.py`（審核）、`db_exporter_gui.py`（出庫）。
 
 &#x20;  - \*\*Phase 4 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
 
@@ -58,7 +58,7 @@
 
 \- \*\*HITL Schema 欄位（Phase 5.4 新增）：\*\* `questions` 資料表含 `review_status`（0/1/2 狀態機）、`review_priority`（1-confidence）、`raw_stem_text`（原始 OCR）、`crop_path`（截圖路徑）。`db_importer.py` 匯入時自動填入前三欄；`crop_path` 由 `review_tool.py` 填入。
 
-\- \*\*Phase 6（進行中，Steps 0-4 結案）：\*\* 會考題本格式擴展。已完成：`layout_configs/CAP.yaml`（section_gate / decoration_patterns）；`entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾）；`db_init.py`（parent_id / subquestion_no 欄位）；`db_importer.py`（兩階段匯入）；`utils.py`（assign_section_ids decoration SectionHeader 修正）。剩餘：review_tool.py 群組審閱（Step 5）、db_exporter_gui.py 父子輸出（Step 6）。
+\- \*\*Phase 6（結案，Steps 0-6 全部完成，2026-04-25）：\*\* 會考題本格式擴展。`layout_configs/CAP.yaml`（section_gate / decoration_patterns）；`entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾）；`db_init.py`（parent_id / subquestion_no）；`db_importer.py`（兩階段匯入）；`utils.py`（assign_section_ids 修正）；`review_tool.py`（子題群組面板、整組確認 review_status=2、群組截圖合併 bbox）；`db_exporter.py` + `db_exporter_gui.py`（非選擇題題型加入、子題展開渲染、_SUBQ_PREFIX_RE 去重）。
 
 \- \*\*Phase 7（待規劃）：\*\* 專案全面視窗介面化。**現有 GUI**：`src/db_exporter_gui.py`（出庫）、`src/review_tool.py`（人工審核）。**計畫新增**：`src/db_importer_gui.py`（入庫 GUI，tkinter，含 PDF 選擇 / 版型選擇 / 管線旗標 / 進度 Log / 背景執行）；`src/launcher.py`（整合啟動器，選用）。
 

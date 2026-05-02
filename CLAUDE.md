@@ -24,13 +24,13 @@
 
 4\. \*\*技術斷點記憶：\*\*
 
-&#x20;  - \*\*目前斷點：\*\* Phase 7 入庫 GUI 初版完成（2026-04-29）。`src/db_importer_gui.py` 已實作：PDF 選擇 / 版型自動偵測 / 管線旗標 / 跳過 OCR / 入庫設定 / 彩色 Log / 背景兩階段執行。**待修正（見 `written_record/suggestion_6.md`）：** P1 tqdm 進度條亂碼（TQDM_ASCII + \r 過濾）；P2 API Key 輸入框（--classify/--correct/--vision-rebuild 需要）；P3 持久化 Log 檔（OCR 崩潰後可回溯）。**現有 GUI**：`db_importer_gui.py`（入庫）、`review_tool.py`（審核）、`db_exporter_gui.py`（出庫）。
+&#x20;  - \*\*目前斷點：\*\* Phase 7 GUI 完成（2026-05-02）。`src/db_importer_gui.py` 已實作：PDF 選擇 / 版型自動偵測 / 管線旗標（含 --math-fix）/ 跳過 OCR / 入庫設定 / API Key 摺疊輸入框 / 彩色 Log / 持久化日誌檔 / 背景兩階段執行。`suggestion_6.md` P1/P2/P3 全部結案。**同批修正：** `entity_grouper.py` stem_text 改用 `corrected_content` 優先（原用 `content`，致 --correct/--math-fix 修正不入庫）；`src/math_fixer.py`（Phase 7a）整合進 `main.py` 管線（Step 2c）。**現有 GUI**：`db_importer_gui.py`（入庫）、`review_tool.py`（審核）、`db_exporter_gui.py`（出庫）。
 
-&#x20;  - \*\*Phase 4 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
+&#x20;  - \*\*Phase 4 + 7a 全部模組：\*\* `src/role_classifier.py` / `src/entity_grouper.py` / `src/content_verifier.py` / `src/ocr_corrector.py` / `src/math_fixer.py` / `src/form_rescuer.py` / `src/page_vision_rebuilder.py` / `src/result_arbiter.py` / `ai_config.yaml`
 
 &#x20;  - \*\*`--vision-rebuild` 管線：\*\* PageVisionRebuilder（整頁偵測 + Vision）→ ResultArbiter（cross_compare → 單題截圖 → 批次評鑑）→ 覆寫 question_entities.json。entity 新增 `arbiter` 欄位（`was_divergent / chosen_source / confidence / reasoning`），向下相容 EntityReviewExporter。
 
-&#x20;  - \*\*entity 關鍵欄位：\*\* `stem_text`（合併 continuation 後的完整題幹，Phase 5 SQL 用）；`section_id` / `section_label`（Phase 4.7 新增，Phase 5 composite key 用）；`continuations[]`（OCR 碎片溯源）；`corrected_content`（Vision 修正後文字，原始 `content` 保留）；`arbiter`（Phase 4.6 仲裁結果）
+&#x20;  - \*\*entity 關鍵欄位：\*\* `stem_text`（**corrected_content 優先**，無則用 content；Phase 5 SQL 用）；`section_id` / `section_label`（Phase 4.7 新增，Phase 5 composite key 用）；`continuations[]`（OCR 碎片溯源）；`corrected_content`（Vision/MathFixer 修正後文字，原始 `content` 保留）；`arbiter`（Phase 4.6 仲裁結果）
 
 &#x20;  - \*\*排版邏輯：\*\* 複用 `src/utils.py` 的 `sort\_blocks()` + `assign\_section\_ids()`；版型由 `layout\_configs/NA114.yaml` 控制（**僅限 NA114 版型，HA114/M 不可套用**）。
 
@@ -60,5 +60,5 @@
 
 \- \*\*Phase 6（結案，Steps 0-6 全部完成，2026-04-25）：\*\* 會考題本格式擴展。`layout_configs/CAP.yaml`（section_gate / decoration_patterns）；`entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾）；`db_init.py`（parent_id / subquestion_no）；`db_importer.py`（兩階段匯入）；`utils.py`（assign_section_ids 修正）；`review_tool.py`（子題群組面板、整組確認 review_status=2、群組截圖合併 bbox）；`db_exporter.py` + `db_exporter_gui.py`（非選擇題題型加入、子題展開渲染、_SUBQ_PREFIX_RE 去重）。
 
-\- \*\*Phase 7（待規劃）：\*\* 專案全面視窗介面化。**現有 GUI**：`src/db_exporter_gui.py`（出庫）、`src/review_tool.py`（人工審核）。**計畫新增**：`src/db_importer_gui.py`（入庫 GUI，tkinter，含 PDF 選擇 / 版型選擇 / 管線旗標 / 進度 Log / 背景執行）；`src/launcher.py`（整合啟動器，選用）。
+\- \*\*Phase 7（進行中）：\*\* 專案全面視窗介面化。**現有 GUI（三套均完成）**：`src/db_importer_gui.py`（入庫，含 API Key / tqdm 摺疊 / 持久化 Log / --math-fix 勾選）、`src/review_tool.py`（人工審核）、`src/db_exporter_gui.py`（出庫）。**待規劃**：`src/launcher.py`（整合啟動器，選用）。
 

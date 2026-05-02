@@ -103,6 +103,11 @@ def main():
         help="Phase 4.6：Vision 整頁重建 + 多源交叉驗證 + AI 信心度評鑑"
              "（需 --input 指定原始 PDF，建議先執行 --group）"
     )
+    parser.add_argument(
+        "--math-fix", action="store_true",
+        help="Phase 7a：數學公式精準修復，對 Equation block 及可疑 inline LaTeX"
+             "使用數學專項 Prompt 重新辨識（需 --input 指定原始 PDF）"
+    )
     args = parser.parse_args()
 
     # ── 模式判斷 ──────────────────────────────────────────────────────────────
@@ -285,6 +290,20 @@ def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
             with open(json_path, "w", encoding="utf-8") as f:
                 json.dump(pages, f, ensure_ascii=False, indent=4)
             print(f"  修正完成：{count} 個 block 已寫入 corrected_content → {json_path}")
+
+    # Step 2c：數學公式精準修復（選用，需 --input 指定原始 PDF）
+    if args.math_fix:
+        pdf_path = getattr(args, "input", None)
+        if not pdf_path or not os.path.exists(pdf_path):
+            print("--math-fix 需要 --input 指定原始 PDF 路徑（且檔案必須存在）")
+        else:
+            print("Phase 7a：數學公式精準修復中…")
+            from math_fixer import MathFixer
+            fixer = MathFixer(ai_cfg_path, pdf_path)
+            count = fixer.fix_all(pages)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(pages, f, ensure_ascii=False, indent=4)
+            print(f"  修復完成：{count} 個 block 已更新 corrected_content → {json_path}")
 
     # Step 3：Entity Grouping（選用）
     if args.group:

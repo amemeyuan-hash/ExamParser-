@@ -82,6 +82,7 @@ class EntityGrouper:
                 section_label = b.get("section_label", "") or ""
                 in_open       = "非選擇" in section_label
                 content_str   = b.get("content") or ""
+                stem_str      = b.get("corrected_content") or content_str
 
                 # section / decoration 不屬於任何題目，直接跳過
                 if role in ("section", "decoration"):
@@ -90,7 +91,7 @@ class EntityGrouper:
                 # continuation：OCR 碎片化的接續文字，合併回前一題 stem_text
                 if role == "continuation" and current is not None:
                     if content_str:
-                        current["stem_text"] = current["stem_text"] + " " + content_str
+                        current["stem_text"] = current["stem_text"] + " " + stem_str
                     current["continuations"].append(b)
                     continue
 
@@ -113,7 +114,7 @@ class EntityGrouper:
                         "section_label":      section_label,
                         "page":               page_no,
                         "stem":               b,
-                        "stem_text":          content_str,
+                        "stem_text":          stem_str,
                         "options":            [],
                         "figures":            [],
                         "equations":          [],
@@ -134,7 +135,7 @@ class EntityGrouper:
                     # AI 誤標：沒有題號格式，視為前一題的接續
                     b["role"] = "continuation"
                     if content_str:
-                        current["stem_text"] = current["stem_text"] + " " + content_str
+                        current["stem_text"] = current["stem_text"] + " " + stem_str
                     current["continuations"].append(b)
                     continue
 
@@ -159,7 +160,7 @@ class EntityGrouper:
                         "section_label":      section_label,
                         "page":               page_no,
                         "stem":               b,
-                        "stem_text":          content_str,
+                        "stem_text":          stem_str,
                         "options":            [],
                         "figures":            [],
                         "equations":          [],
@@ -179,7 +180,7 @@ class EntityGrouper:
                             role = "option"
                         elif content_str:
                             # 有文字但非選項 → 視為接續，合入 stem_text
-                            current["stem_text"] = current["stem_text"] + " " + content_str
+                            current["stem_text"] = current["stem_text"] + " " + stem_str
                             current["continuations"].append(b)
                             if b.get("needs_review"):
                                 current["has_review"] = True

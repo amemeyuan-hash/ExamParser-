@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 6 結案；114P_Math 測試通過 2026-04-29；CAP decoration 修正 2026-04-29）
+> 目前所在分支：`ocr-experiment`（Phase 7 GUI 完成 2026-05-02；entity_grouper stem_text 修正；math_fixer 整合）
 
 ---
 
@@ -12,8 +12,8 @@
         │
         ▼
   main.py  ←── 接收 --input / --json / --word / --layout-config /
-                        --classify / --verify / --correct / --rescue-forms /
-                        --group / --vision-rebuild / --review-word
+                        --classify / --verify / --correct / --math-fix /
+                        --rescue-forms / --group / --vision-rebuild / --review-word
         │
         ├─ [--layout-config] LayoutConfig（layout_config.py）
         │     └─ 解析版型 YAML，提供 section_dividers / filter_ignored / apply_roles
@@ -46,8 +46,16 @@
         │     修正結果寫入 corrected_content，原始 content 保留
         │     （需 --input PDF）
         │
+        ├─ Step 2c [--math-fix] MathFixer（math_fixer.py）← Phase 7a
+        │     針對 Equation block 及可疑 inline LaTeX 使用數學專項 Prompt
+        │     觸發條件：Equation block / broken_latex / \begin{cases} 缺 \\ /
+        │               \frac 缺 }{ / $...$ 內容 < 5 字元
+        │     已有較長 corrected_content 者自動跳過（不重複修正）
+        │     修正結果寫入 corrected_content（需 --input PDF）
+        │
         ├─ Step 3  [--group] EntityGrouper（entity_grouper.py）
         │     STEM_REGEX 裁決邊界，continuation 合併
+        │     stem_text 優先採用 corrected_content（2026-05-02 修正）
         │     輸出 question_entities.json（初版）
         │
         ├─ Step 4  [--vision-rebuild] ← Phase 4.6（新）
@@ -72,10 +80,10 @@
 **常用執行指令：**
 
 ```bash
-# 完整管線（新 OCR + Phase 4 全流程含 vision-rebuild）
+# 完整管線（新 OCR + Phase 4 全流程含 vision-rebuild + math-fix）
 python src/main.py --input data/input/sample.pdf \
   --run-dir data/output/runs/20260417_01 \
-  --rescue-forms --classify --verify --correct --group --vision-rebuild --review-word
+  --rescue-forms --classify --verify --correct --math-fix --group --vision-rebuild --review-word
 
 # NA114 版型（有 layout-config）
 python src/main.py --input data/input/sample1(NA114).pdf \

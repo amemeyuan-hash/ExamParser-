@@ -25,6 +25,7 @@ _PROJECT_ROOT = os.path.dirname(_SRC_DIR)
 DEFAULT_DB      = os.path.join(_PROJECT_ROOT, "data", "database", "exam_test.db")
 DEFAULT_RUNDIR  = os.path.join(_PROJECT_ROOT, "data", "output", "runs")
 DEFAULT_INPUT   = os.path.join(_PROJECT_ROOT, "data", "input")
+LOG_DIR         = os.path.join(_PROJECT_ROOT, "data", "output", "logs")
 LAYOUT_DIR      = os.path.join(_PROJECT_ROOT, "layout_configs")
 MAIN_PY         = os.path.join(_SRC_DIR, "main.py")
 IMPORTER_PY     = os.path.join(_SRC_DIR, "db_importer.py")
@@ -90,6 +91,7 @@ class ImporterApp(tk.Tk):
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
         self._running = False
+        self._log_path: str | None = None   # 本次執行的日誌路徑
 
         # ── StringVar ──
         self.pdf_var     = tk.StringVar()
@@ -98,12 +100,14 @@ class ImporterApp(tk.Tk):
         self.db_var      = tk.StringVar(value=DEFAULT_DB)
         self.version_var = tk.StringVar()
         self.note_var    = tk.StringVar()
+        self.api_key_var = tk.StringVar()   # 不持久化，僅存於 StringVar
 
         # ── BooleanVar（管線旗標）──
         self.flag_rescue    = tk.BooleanVar(value=False)
         self.flag_classify  = tk.BooleanVar(value=False)
         self.flag_verify    = tk.BooleanVar(value=False)
         self.flag_correct   = tk.BooleanVar(value=False)
+        self.flag_math_fix  = tk.BooleanVar(value=False)
         self.flag_group     = tk.BooleanVar(value=True)
         self.flag_vision    = tk.BooleanVar(value=False)
         self.flag_skip_ocr  = tk.BooleanVar(value=False)
@@ -133,6 +137,11 @@ class ImporterApp(tk.Tk):
         frm_import = tk.LabelFrame(self, text=" 入庫設定 ", font=_FONT_BOLD, **pad)
         frm_import.pack(fill="x", padx=8, pady=(6, 0))
         self._build_import_settings(frm_import)
+
+        # API 設定區（摺疊式）
+        frm_api = tk.LabelFrame(self, text=" API 設定 ", font=_FONT_BOLD, **pad)
+        frm_api.pack(fill="x", padx=8, pady=(6, 0))
+        self._build_api_settings(frm_api)
 
         # 進度 Log
         frm_log = tk.LabelFrame(self, text=" 進度 Log ", font=_FONT_BOLD, **pad)
@@ -165,10 +174,11 @@ class ImporterApp(tk.Tk):
 
     def _build_flags(self, parent):
         flags = [
-            ("--rescue-forms",   self.flag_rescue,   "HA114/M 外框選擇題補救"),
+            ("--rescue-forms",   self.flag_rescue,    "HA114/M 外框選擇題補救"),
             ("--classify",       self.flag_classify,  "AI role 分類（需 API key）"),
             ("--verify",         self.flag_verify,    "AI OCR 品質審查"),
             ("--correct",        self.flag_correct,   "Claude Vision 自動修正"),
+            ("--math-fix",       self.flag_math_fix,  "數學公式精準修復（需 API key）"),
             ("--group",          self.flag_group,     "規則聚合（必選，入庫前提）"),
             ("--vision-rebuild", self.flag_vision,    "多源交叉驗證（慢，需 API key）"),
         ]
@@ -181,12 +191,12 @@ class ImporterApp(tk.Tk):
                      fg="#555555").grid(row=row, column=col + 1, sticky="w", padx=(0, 12))
 
         sep = tk.Frame(parent, height=1, bg="#cccccc")
-        sep.grid(row=2, column=0, columnspan=6, sticky="ew", padx=8, pady=(4, 0))
+        sep.grid(row=3, column=0, columnspan=6, sticky="ew", padx=8, pady=(4, 0))
 
         tk.Checkbutton(
             parent, text="跳過 OCR（沿用現有 extracted_data.json）",
             variable=self.flag_skip_ocr, font=_FONT_UI,
-        ).grid(row=3, column=0, columnspan=6, sticky="w", padx=8, pady=(2, 4))
+        ).grid(row=4, column=0, columnspan=6, sticky="w", padx=8, pady=(2, 4))
 
     def _build_import_settings(self, parent):
         tk.Label(parent, text="版型代號", font=_FONT_UI).grid(
@@ -205,6 +215,50 @@ class ImporterApp(tk.Tk):
         ).grid(row=0, column=4, padx=(12, 8), pady=4, sticky="w")
 
         parent.columnconfigure(3, weight=1)
+
+    def _build_api_settings(self, parent):
+        # 展開/摺疊觸發按鈕
+        self._api_toggle_btn = tk.Button(
+            parent, text="▶  展開（使用 --classify / --correct / --vision-rebuild 時需填入）",
+            font=_FONT_UI, relief="flat", anchor="w",
+            command=self._toggle_api_frame,
+        )
+        self._api_toggle_btn.pack(fill="x", padx=4, pady=(2, 0))
+
+        # 內容框（初始隱藏）
+        self._api_inner = tk.Frame(parent)
+
+        tk.Label(self._api_inner, text="ANTHROPIC_API_KEY", font=_FONT_UI).grid(
+            row=0, column=0, padx=(8, 4), pady=4, sticky="e")
+        self._api_entry = tk.Entry(
+            self._api_inner, textvariable=self.api_key_var,
+            font=_FONT_MONO, show="*", width=52,
+        )
+        self._api_entry.grid(row=0, column=1, padx=4, pady=4, sticky="ew")
+
+        tk.Button(
+            self._api_inner, text="複製環境變數", font=_FONT_UI,
+            command=self._fill_api_key_from_env,
+        ).grid(row=0, column=2, padx=(4, 8), pady=4)
+
+        self._api_inner.columnconfigure(1, weight=1)
+
+    def _toggle_api_frame(self):
+        if self._api_inner.winfo_ismapped():
+            self._api_inner.pack_forget()
+            self._api_toggle_btn.config(
+                text="▶  展開（使用 --classify / --correct / --vision-rebuild 時需填入）")
+        else:
+            self._api_inner.pack(fill="x", padx=4, pady=(0, 4))
+            self._api_toggle_btn.config(text="▼  摺疊")
+
+    def _fill_api_key_from_env(self):
+        key = os.environ.get("ANTHROPIC_API_KEY", "")
+        if key:
+            self.api_key_var.set(key)
+            self._status("已複製環境變數 ANTHROPIC_API_KEY")
+        else:
+            self._status("環境變數 ANTHROPIC_API_KEY 未設定，請手動輸入")
 
     def _build_log(self, parent):
         self._log_text = scrolledtext.ScrolledText(
@@ -239,6 +293,12 @@ class ImporterApp(tk.Tk):
             width=10, command=self._stop, state="disabled",
         )
         self._btn_stop.pack(side="left", padx=(0, 12))
+
+        self._btn_open_log = tk.Button(
+            frm, text="開啟日誌目錄", font=_FONT_UI,
+            command=self._open_log_dir, state="disabled",
+        )
+        self._btn_open_log.pack(side="left", padx=(0, 8))
 
         self._status_var = tk.StringVar(value="就緒")
         tk.Label(frm, textvariable=self._status_var, font=_FONT_UI,
@@ -281,6 +341,13 @@ class ImporterApp(tk.Tk):
         )
         if path:
             self.db_var.set(path)
+
+    def _open_log_dir(self):
+        log_dir = os.path.dirname(self._log_path) if self._log_path else LOG_DIR
+        if os.path.exists(log_dir):
+            os.startfile(log_dir)
+        else:
+            self._status("日誌目錄尚未建立")
 
     # ── 自動填值 ─────────────────────────────────────────────────────────────
 
@@ -329,6 +396,24 @@ class ImporterApp(tk.Tk):
             ):
                 return
 
+        # AI 旗標啟用但 API key 未填入時警告
+        ai_flags_on = (
+            self.flag_classify.get() or
+            self.flag_correct.get()  or
+            self.flag_math_fix.get() or
+            self.flag_vision.get()
+        )
+        if ai_flags_on and not self.api_key_var.get().strip():
+            if not messagebox.askyesno(
+                "警告",
+                "已勾選 AI 旗標（--classify / --correct / --math-fix / --vision-rebuild），\n"
+                "但「API 設定」區的 ANTHROPIC_API_KEY 為空。\n\n"
+                "若系統環境變數已設定可繼續；\n"
+                "否則 AI 步驟將因 API key 缺失而失敗。\n\n"
+                "確定繼續嗎？",
+            ):
+                return
+
         self._clear_log()
         self._set_running(True)
         self._thread = threading.Thread(target=self._pipeline, daemon=True)
@@ -356,118 +441,141 @@ class ImporterApp(tk.Tk):
         db       = self.db_var.get().strip()
         version  = self.version_var.get().strip()
         note     = self.note_var.get().strip()
+        api_key  = self.api_key_var.get().strip()
         skip_ocr = self.flag_skip_ocr.get()
 
         pdf_stem = os.path.splitext(os.path.basename(pdf))[0]
 
-        # ── Stage 1：main.py OCR + Phase 4 ───────────────────────────────────
-        self._log(f"{'='*60}\n", "stage")
-        self._log("▶ Stage 1：OCR + Phase 4 管線\n", "stage")
-        self._log(f"  PDF      : {pdf}\n", "info")
-        self._log(f"  場次目錄 : {rundir}\n", "info")
-        if layout:
-            self._log(f"  版型配置 : {layout}\n", "info")
-        self._log(f"{'='*60}\n", "stage")
+        # 建立持久化日誌檔（整個 pipeline 共用）
+        os.makedirs(LOG_DIR, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self._log_path = os.path.join(LOG_DIR, f"importer_{ts}.log")
+        self.after(0, lambda: self._btn_open_log.config(state="normal"))
 
-        cmd = [PYTHON_EXE, MAIN_PY]
+        with open(self._log_path, "w", encoding="utf-8") as lf:
+            lf.write(f"=== ExamParser 入庫日誌 {ts} ===\n")
+            lf.write(f"PDF     : {pdf}\n")
+            lf.write(f"場次目錄 : {rundir}\n")
+            lf.write(f"資料庫  : {db}\n\n")
 
-        if skip_ocr:
-            # 沿用現有 JSON
-            json_path = os.path.join(rundir, pdf_stem, "extracted_data.json")
-            if not os.path.exists(json_path):
-                self._log(f"✗ 找不到現有 JSON：{json_path}\n", "error")
-                self._log("  請取消勾選「跳過 OCR」或指定正確場次目錄\n", "error")
+            # ── Stage 1：main.py OCR + Phase 4 ───────────────────────────────
+            self._log(f"{'='*60}\n", "stage")
+            self._log("▶ Stage 1：OCR + Phase 4 管線\n", "stage")
+            self._log(f"  PDF      : {pdf}\n", "info")
+            self._log(f"  場次目錄 : {rundir}\n", "info")
+            if layout:
+                self._log(f"  版型配置 : {layout}\n", "info")
+            self._log(f"{'='*60}\n", "stage")
+
+            cmd = [PYTHON_EXE, MAIN_PY]
+
+            if not skip_ocr:
+                self._log("  ⚠ 首頁 Layout 辨識需約 2–3 分鐘（GPU 冷啟動），屬正常現象\n", "warn")
+
+            if skip_ocr:
+                json_path = os.path.join(rundir, pdf_stem, "extracted_data.json")
+                if not os.path.exists(json_path):
+                    self._log(f"✗ 找不到現有 JSON：{json_path}\n", "error")
+                    self._log("  請取消勾選「跳過 OCR」或指定正確場次目錄\n", "error")
+                    lf.write(f"✗ 找不到現有 JSON：{json_path}\n")
+                    self._done(success=False)
+                    return
+                cmd += ["--json", json_path]
+                if layout:
+                    cmd += ["--layout-config", layout]
+            else:
+                cmd += ["--input", pdf, "--run-dir", rundir]
+                if layout:
+                    cmd += ["--layout-config", layout]
+
+            for flag, name in [
+                (self.flag_rescue,    "--rescue-forms"),
+                (self.flag_classify,  "--classify"),
+                (self.flag_verify,    "--verify"),
+                (self.flag_correct,   "--correct"),
+                (self.flag_math_fix,  "--math-fix"),
+                (self.flag_group,     "--group"),
+                (self.flag_vision,    "--vision-rebuild"),
+            ]:
+                if flag.get():
+                    cmd.append(name)
+
+            lf.write(f"$ {' '.join(cmd)}\n\n")
+            self._log(f"$ {' '.join(cmd)}\n\n", "info")
+            self._status("Stage 1：OCR 執行中…")
+
+            exit_code = self._run_subprocess(cmd, api_key=api_key, log_file=lf)
+
+            if exit_code != 0:
+                self._log(f"\n✗ Stage 1 失敗（exit={exit_code}），中止入庫\n", "error")
+                lf.write(f"\n✗ Stage 1 失敗（exit={exit_code}）\n")
                 self._done(success=False)
                 return
-            cmd += ["--json", json_path]
-            if layout:
-                cmd += ["--layout-config", layout]
-        else:
-            cmd += ["--input", pdf, "--run-dir", rundir]
-            if layout:
-                cmd += ["--layout-config", layout]
 
-        # 附加旗標
-        for flag, name in [
-            (self.flag_rescue,   "--rescue-forms"),
-            (self.flag_classify, "--classify"),
-            (self.flag_verify,   "--verify"),
-            (self.flag_correct,  "--correct"),
-            (self.flag_group,    "--group"),
-            (self.flag_vision,   "--vision-rebuild"),
-        ]:
-            if flag.get():
-                cmd.append(name)
+            self._log("\n✓ Stage 1 完成\n", "ok")
+            lf.write("\n✓ Stage 1 完成\n")
 
-        self._log(f"$ {' '.join(cmd)}\n\n", "info")
-        self._status("Stage 1：OCR 執行中…")
+            entity_path = os.path.join(rundir, pdf_stem, "question_entities.json")
+            if not self.flag_group.get() or not os.path.exists(entity_path):
+                self._log("  (未執行 --group，跳過入庫步驟)\n", "warn")
+                self._done(success=True)
+                return
 
-        exit_code = self._run_subprocess(cmd)
+            # ── Stage 2：db_importer.py 入庫 ─────────────────────────────────
+            self._log(f"\n{'='*60}\n", "stage")
+            self._log("▶ Stage 2：題庫入庫\n", "stage")
+            self._log(f"  entities : {entity_path}\n", "info")
+            self._log(f"  資料庫   : {db}\n", "info")
+            self._log(f"{'='*60}\n", "stage")
 
-        if exit_code != 0:
-            self._log(f"\n✗ Stage 1 失敗（exit={exit_code}），中止入庫\n", "error")
-            self._done(success=False)
-            return
+            rundir_stem = os.path.basename(rundir)
+            cmd2 = [
+                PYTHON_EXE, IMPORTER_PY,
+                "--json",           entity_path,
+                "--db",             db,
+                "--source-file",    os.path.basename(pdf),
+                "--source-version", version or "Unknown",
+                "--run-dir",        rundir_stem,
+            ]
+            if self.flag_test.get():
+                cmd2.append("--test")
+            if note:
+                cmd2 += ["--note", note]
 
-        self._log("\n✓ Stage 1 完成\n", "ok")
+            lf.write(f"\n$ {' '.join(cmd2)}\n\n")
+            self._log(f"$ {' '.join(cmd2)}\n\n", "info")
+            self._status("Stage 2：入庫中…")
 
-        # 若未勾選 --group，不需要入庫（或 entities 不存在）
-        entity_path = os.path.join(rundir, pdf_stem, "question_entities.json")
-        if not self.flag_group.get() or not os.path.exists(entity_path):
-            self._log("  (未執行 --group，跳過入庫步驟)\n", "warn")
-            self._done(success=True)
-            return
+            exit_code2 = self._run_subprocess(cmd2, api_key=api_key, log_file=lf)
 
-        # ── Stage 2：db_importer.py 入庫 ─────────────────────────────────────
-        self._log(f"\n{'='*60}\n", "stage")
-        self._log("▶ Stage 2：題庫入庫\n", "stage")
-        self._log(f"  entities : {entity_path}\n", "info")
-        self._log(f"  資料庫   : {db}\n", "info")
-        self._log(f"{'='*60}\n", "stage")
-
-        rundir_stem = os.path.basename(rundir)
-        cmd2 = [
-            PYTHON_EXE, IMPORTER_PY,
-            "--json",           entity_path,
-            "--db",             db,
-            "--source-file",    os.path.basename(pdf),
-            "--source-version", version or "Unknown",
-            "--run-dir",        rundir_stem,
-        ]
-        if self.flag_test.get():
-            cmd2.append("--test")
-        if note:
-            cmd2 += ["--note", note]
-
-        self._log(f"$ {' '.join(cmd2)}\n\n", "info")
-        self._status("Stage 2：入庫中…")
-
-        exit_code2 = self._run_subprocess(cmd2)
-
-        if exit_code2 != 0:
-            self._log(f"\n✗ Stage 2 失敗（exit={exit_code2}）\n", "error")
-            self._done(success=False)
-        else:
-            self._log("\n✓ 入庫完成\n", "ok")
-            self._done(success=True)
+            if exit_code2 != 0:
+                self._log(f"\n✗ Stage 2 失敗（exit={exit_code2}）\n", "error")
+                lf.write(f"\n✗ Stage 2 失敗（exit={exit_code2}）\n")
+                self._done(success=False)
+            else:
+                self._log("\n✓ 入庫完成\n", "ok")
+                lf.write("\n✓ 入庫完成\n")
+                self._done(success=True)
 
     # tqdm 行特徵：「名稱:  NN%|」
     _TQDM_RE = re.compile(r':\s+\d+%\|')
     # 從 tqdm 行擷取「名稱 NN% (done/total)」供狀態列顯示
     _TQDM_SUMMARY_RE = re.compile(r'([\w][\w\s]*):\s+(\d+)%\|.*\|\s*(\d+)/(\d+)')
 
-    def _run_subprocess(self, cmd: list[str]) -> int:
-        """執行子行程，將 stdout+stderr 即時串流至 Log，回傳 exit code。
+    def _run_subprocess(self, cmd: list[str], api_key: str = "", log_file=None) -> int:
+        """執行子行程，將 stdout+stderr 即時串流至 GUI Log 與持久化日誌檔，回傳 exit code。
 
-        tqdm 進度行處理策略：
-          - 環境變數 TQDM_ASCII=1 + PYTHONIOENCODING=utf-8：根治亂碼與 Unicode block 字元
-          - 讀行迴圈中偵測 tqdm 特徵行，緩衝後只在「批次結束（遇非 tqdm 行）」
-            或「100% 完成」時向 Log 輸出最後一行摘要；中間更新只更新狀態列
+        tqdm 進度行處理策略（GUI 側）：
+          - PYTHONIOENCODING=utf-8 + TERM=dumb：根治亂碼；關閉 ANSI 控制碼
+          - 注意：不設 TQDM_ASCII — tqdm 將字串 "1" 視為 charset（nsyms=0），導致 ZeroDivisionError
+          - 讀行迴圈中偵測 tqdm 特徵行，緩衝後只在「批次結束」或「100% 完成」時輸出最後一筆
+        持久化日誌（log_file 側）：寫入所有原始行（含完整 tqdm 進度）供事後回溯。
         """
         env = os.environ.copy()
-        env["PYTHONIOENCODING"] = "utf-8"   # 子行程 Python I/O 強制 UTF-8，修正 Unicode block 亂碼
-        env["TERM"]             = "dumb"    # 關閉 ANSI 顏色控制碼
-        # 注意：不設 TQDM_ASCII — tqdm 將字串 "1" 視為 charset（nsyms=0），導致 ZeroDivisionError
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["TERM"]             = "dumb"
+        if api_key:
+            env["ANTHROPIC_API_KEY"] = api_key
 
         try:
             self._proc = subprocess.Popen(
@@ -482,6 +590,8 @@ class ImporterApp(tk.Tk):
             )
         except FileNotFoundError as e:
             self._log(f"✗ 無法啟動程序：{e}\n", "error")
+            if log_file:
+                log_file.write(f"✗ 無法啟動程序：{e}\n")
             return -1
 
         tqdm_buf: list[str] = []   # 目前批次的 tqdm 行緩衝
@@ -490,32 +600,32 @@ class ImporterApp(tk.Tk):
             if not self._running:
                 break
 
-            # universal newlines 已將 \r 轉為 \n；去尾空白後還原為乾淨字串
             line = raw_line.rstrip("\n")
 
+            # 所有原始行寫入持久化日誌（含 tqdm，便於事後回溯）
+            if log_file:
+                log_file.write(line + "\n")
+                log_file.flush()
+
+            # ── GUI Log：tqdm 行摺疊 ──────────────────────────────────────────
             if self._TQDM_RE.search(line):
                 tqdm_buf.append(line)
-                # 狀態列顯示即時進度
                 m = self._TQDM_SUMMARY_RE.search(line)
                 if m:
                     self._status(
                         f"{m.group(1).strip()}: {m.group(2)}%"
                         f" ({m.group(3)}/{m.group(4)})"
                     )
-                # 100% 完成 → 輸出到 Log 並清空緩衝
                 if line.lstrip().startswith("100%") or ": 100%|" in line:
                     self._log(line + "\n", "")
                     tqdm_buf.clear()
             else:
-                # 非 tqdm 行：先把緩衝中最後一筆 tqdm 輸出到 Log
                 if tqdm_buf:
                     self._log(tqdm_buf[-1] + "\n", "")
                     tqdm_buf.clear()
-                if line:  # 過濾純空行（\r 轉換後的空行）
-                    tag = self._line_tag(line)
-                    self._log(line + "\n", tag)
+                if line:
+                    self._log(line + "\n", self._line_tag(line))
 
-        # 迴圈結束後若緩衝仍有 tqdm 行（行程已終止），輸出最後一筆
         if tqdm_buf:
             self._log(tqdm_buf[-1] + "\n", "")
 
@@ -525,6 +635,9 @@ class ImporterApp(tk.Tk):
     @staticmethod
     def _line_tag(line: str) -> str:
         low = line.lower()
+        # MuPDF 結構樹錯誤為非致命警告，不應標紅（掃描版 PDF metadata 不完整所致）
+        if "mupdf error" in low:
+            return "warn"
         if any(k in low for k in ("error", "traceback", "✗", "❌", "找不到", "失敗")):
             return "error"
         if any(k in low for k in ("warning", "warn", "⚠", "警告", "跳過")):
@@ -537,12 +650,14 @@ class ImporterApp(tk.Tk):
 
     def _done(self, success: bool):
         self._set_running(False)
+        log_hint = (f" │ 日誌：{os.path.basename(self._log_path)}"
+                    if self._log_path else "")
         if success:
-            self._status("✓ 完成")
+            self._status(f"✓ 完成{log_hint}")
             self.after(0, lambda: messagebox.showinfo(
                 "完成", "管線執行成功！\n可開啟 review_tool 進行人工審核。"))
         else:
-            self._status("✗ 發生錯誤，請查閱 Log")
+            self._status(f"✗ 發生錯誤，請查閱 Log{log_hint}")
 
     # ── Log 工具（執行緒安全）────────────────────────────────────────────────
 

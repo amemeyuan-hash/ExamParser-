@@ -139,8 +139,8 @@ def _convert_expr(s: str) -> str:
     # 4. 處理 ^° 殘留（\circ 在 {} 內被替換後留下的 ^{°} 形式）
     s = re.sub(r'\^\{?°\}?', '°', s)
 
-    # 5. \frac{a}{b} → a/b（僅展開一層）
-    s = re.sub(r'\\frac\{([^{}]*)\}\{([^{}]*)\}', r'\1/\2', s)
+    # 5. \frac{a}{b} / \dfrac{a}{b} → a/b（僅展開一層）
+    s = re.sub(r'\\d?frac\{([^{}]*)\}\{([^{}]*)\}', r'\1/\2', s)
 
     # 6. \overline{...} → 保留內容（去掉命令）
     s = re.sub(r'\\overline\{([^{}]*)\}', r'\1', s)

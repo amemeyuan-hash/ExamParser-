@@ -396,4 +396,11 @@ def _export_word(json_path, output_word_path, image_base_dir=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n中斷執行")
+        sys.exit(0)
+    except Exception as e:
+        print(f"❌ 執行失敗：{e}")
+        sys.exit(1)

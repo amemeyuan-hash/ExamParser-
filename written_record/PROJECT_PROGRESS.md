@@ -8,17 +8,17 @@
 
 **八階段計畫（2026-04-25 修訂）：**
 
-| 階段 | 重點任務 | 狀態 |
-|------|---------|------|
-| 第一階段 | OCR 工具評估與選定 | ✅ 結案（2026-03-29） |
-| 第二階段 | Marker 管線整合，輸出結構化 JSON | ✅ 結案（2026-03-31） |
-| 第三階段 | Word 輸出 + 版型配置機制 | ✅ 結案（2026-04-02） |
-| 第四階段 | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
-| 第五階段 5.1–5.4 | SQL 題庫入庫 + 出庫 CLI + 出庫 GUI + Schema HITL 補強 | ✅ 結案（2026-04-20） |
-| 第五階段 5.5 | HITL 審核介面 `review_tool.py` | ✅ 結案（2026-04-24） |
-| 第六階段 | 會考題本格式擴展（多版型 PDF 支援） | ⏳ 進行中 |
-| 第七階段 | 專案全面視窗介面化（入庫 GUI + 整合啟動器） | 📋 待規劃 |
-| 第八階段 | 系統整合測試與正式部署 | 📋 待規劃 |
+| 階段             | 重點任務                                                        | 狀態                  |
+| ---------------- | --------------------------------------------------------------- | --------------------- |
+| 第一階段         | OCR 工具評估與選定                                              | ✅ 結案（2026-03-29） |
+| 第二階段         | Marker 管線整合，輸出結構化 JSON                                | ✅ 結案（2026-03-31） |
+| 第三階段         | Word 輸出 + 版型配置機制                                        | ✅ 結案（2026-04-02） |
+| 第四階段         | Role 標注 + 題目實體化 + 多源交叉驗證 + Section 標記（AI 介入） | ✅ 結案（2026-04-17） |
+| 第五階段 5.1–5.4 | SQL 題庫入庫 + 出庫 CLI + 出庫 GUI + Schema HITL 補強           | ✅ 結案（2026-04-20） |
+| 第五階段 5.5     | HITL 審核介面 `review_tool.py`                                  | ✅ 結案（2026-04-24） |
+| 第六階段         | 會考題本格式擴展（多版型 PDF 支援）                             | ✅ 結案（2026-04-25） |
+| 第七階段         | 專案全面視窗介面化（三套 GUI + math_fixer 強化）                | ✅ 結案（2026-05-03） |
+| 第八階段         | 系統整合測試與正式部署                                          | ✅ 結案（2026-05-03） |
 
 ---
 
@@ -28,16 +28,17 @@
 
 **工具比較：**
 
-| 工具 | 繁體中文 | 數學公式 | bbox | 適用性 |
-|------|---------|---------|------|--------|
-| pymupdf4llm | ❌ 繁簡混淆 | ❌ 完全丟失 | ❌ 無座標 | ❌ |
-| PaddleOCR | ✅ 高準確率 | ❌ 純文字 | ✅ | 🟡 文字可用，無 LaTeX |
-| **Marker 1.10.2** | ✅ | ✅ LaTeX | ✅ | ✅ **選定** |
-| Pix2Text | ➖ | 🟡 結構雜亂 | ➖ | ❌ |
+| 工具              | 繁體中文    | 數學公式    | bbox      | 適用性                |
+| ----------------- | ----------- | ----------- | --------- | --------------------- |
+| pymupdf4llm       | ❌ 繁簡混淆 | ❌ 完全丟失 | ❌ 無座標 | ❌                    |
+| PaddleOCR         | ✅ 高準確率 | ❌ 純文字   | ✅        | 🟡 文字可用，無 LaTeX |
+| **Marker 1.10.2** | ✅          | ✅ LaTeX    | ✅        | ✅ **選定**           |
+| Pix2Text          | ➖          | 🟡 結構雜亂 | ➖        | ❌                    |
 
 **選定 Marker**：唯一同時輸出繁體中文 + LaTeX + bbox 的工具。執行速度約 8 分鐘/份（CPU），為已知限制。
 
 **Marker API（1.x 正確用法）：**
+
 ```python
 from marker.converters.pdf import PdfConverter
 from marker.models import create_model_dict
@@ -63,11 +64,11 @@ rendered = converter(pdf_path)
 
 ### 已知 Marker 上游限制（不在管線修正範圍內）
 
-| 問題 | 根源 | 後續 |
-|------|------|------|
-| 有外框選擇題塌縮為單一 Form（sample2/4/6） | Surya layout model | Phase 4 VLM 補救 |
-| 選項文字偶有遺漏、負號 OCR 缺失 | Marker surya OCR | Phase 4 評估 |
-| 小型幾何圖低於 Marker 偵測門檻 | Surya layout model | 已由 DocLayout-YOLO 補建解決 |
+| 問題                                       | 根源               | 後續                         |
+| ------------------------------------------ | ------------------ | ---------------------------- |
+| 有外框選擇題塌縮為單一 Form（sample2/4/6） | Surya layout model | Phase 4 VLM 補救             |
+| 選項文字偶有遺漏、負號 OCR 缺失            | Marker surya OCR   | Phase 4 評估                 |
+| 小型幾何圖低於 Marker 偵測門檻             | Surya layout model | 已由 DocLayout-YOLO 補建解決 |
 
 ---
 
@@ -75,16 +76,16 @@ rendered = converter(pdf_path)
 
 ### 技術路徑
 
-| 任務 | 方案 | 狀態 |
-|------|------|------|
-| LaTeX → Word 公式 | `latex2mathml` → MathML → `MML2OMML.XSL` → OMML | ✅ 實作完成 |
-| 圖片嵌入 | python-docx `add_picture()`，依 bbox pt 比例縮放 | ✅ 實作完成 |
-| 題目跨頁防護 | `keep_with_next` 段落屬性，題幹 regex 分組 | ✅ 實作完成 |
-| 表格數字歧義 | `_html_to_text()` 加 `</td>` → `' \| '` 分隔 | ✅ 已修正 |
-| Form 塌縮提示 | 面積比 ≥ 25% 輸出警告段落 | ✅ 實作完成 |
-| 章節標題分節 | `sort_blocks` SectionHeader 強制 full_width | ✅ 實作完成 |
-| 版型配置介入排序 | `LayoutConfig` + `layout_configs/NA114.yaml`，`section_dividers` 控制分節點 | ✅ 實作完成 |
-| role 自動標注 | `LayoutConfig.apply_roles()` 依版型 YAML 填入 `section` / `decoration` | ✅ 實作完成 |
+| 任務              | 方案                                                                        | 狀態        |
+| ----------------- | --------------------------------------------------------------------------- | ----------- |
+| LaTeX → Word 公式 | `latex2mathml` → MathML → `MML2OMML.XSL` → OMML                             | ✅ 實作完成 |
+| 圖片嵌入          | python-docx `add_picture()`，依 bbox pt 比例縮放                            | ✅ 實作完成 |
+| 題目跨頁防護      | `keep_with_next` 段落屬性，題幹 regex 分組                                  | ✅ 實作完成 |
+| 表格數字歧義      | `_html_to_text()` 加 `</td>` → `' \| '` 分隔                                | ✅ 已修正   |
+| Form 塌縮提示     | 面積比 ≥ 25% 輸出警告段落                                                   | ✅ 實作完成 |
+| 章節標題分節      | `sort_blocks` SectionHeader 強制 full_width                                 | ✅ 實作完成 |
+| 版型配置介入排序  | `LayoutConfig` + `layout_configs/NA114.yaml`，`section_dividers` 控制分節點 | ✅ 實作完成 |
+| role 自動標注     | `LayoutConfig.apply_roles()` 依版型 YAML 填入 `section` / `decoration`      | ✅ 實作完成 |
 
 ### 完成項目
 
@@ -104,24 +105,24 @@ rendered = converter(pdf_path)
 
 ### Phase 3 已確認不修正（移至後續階段）
 
-| 問題 | 原因 | 後續 |
-|------|------|------|
+| 問題                                    | 原因                                           | 後續                 |
+| --------------------------------------- | ---------------------------------------------- | -------------------- |
 | 部分文字 OCR 缺字（如「歲」）、負號缺漏 | Marker/Surya OCR 精度限制，exporter 層無法補救 | Phase 4 VLM 補救評估 |
-| 裝飾文字（年班號）仍輸出至 Word | `role="decoration"` 已標注，exporter 未做過濾 | Phase 4 決定是否跳過 |
+| 裝飾文字（年班號）仍輸出至 Word         | `role="decoration"` 已標注，exporter 未做過濾  | Phase 4 決定是否跳過 |
 
 ### Phase 4 預留設計（已實作）
 
 JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
 
-| role 值 | 意義 |
-|---------|------|
-| `"question_stem"` | 題幹（含題號） |
-| `"option"` | 選項（A/B/C/D） |
-| `"section"` | 章節標題 |
-| `"decoration"` | 裝飾文字（年班號、評分說明等） |
-| `"figure"` | 圖片 |
-| `"equation"` | 獨立公式 |
-| `null` | 未分類（Phase 4 處理前預設值） |
+| role 值           | 意義                           |
+| ----------------- | ------------------------------ |
+| `"question_stem"` | 題幹（含題號）                 |
+| `"option"`        | 選項（A/B/C/D）                |
+| `"section"`       | 章節標題                       |
+| `"decoration"`    | 裝飾文字（年班號、評分說明等） |
+| `"figure"`        | 圖片                           |
+| `"equation"`      | 獨立公式                       |
+| `null`            | 未分類（Phase 4 處理前預設值） |
 
 ---
 
@@ -144,12 +145,12 @@ JSON 每個 block 預留 `"role": null` 欄位，供 Phase 4 AI 填入：
 
 ### 測試結果（sample1 / NA114，2026-04-03）
 
-| 項目 | 初版結果 | 修正後結果 |
-|------|---------|----------|
-| role=null block | 16 | **0** |
-| question_entities 數量 | 23（含假 Q25） | **22** |
-| Q7 假實體 Q25 | 存在 | **消失**，stem_text 完整合併 |
-| Content Verifier 問題偵測 | — | **15 個 block**，含 LaTeX 缺符號、OCR 錯字、題幹截斷 |
+| 項目                      | 初版結果       | 修正後結果                                           |
+| ------------------------- | -------------- | ---------------------------------------------------- |
+| role=null block           | 16             | **0**                                                |
+| question_entities 數量    | 23（含假 Q25） | **22**                                               |
+| Q7 假實體 Q25             | 存在           | **消失**，stem_text 完整合併                         |
+| Content Verifier 問題偵測 | —              | **15 個 block**，含 LaTeX 缺符號、OCR 錯字、題幹截斷 |
 
 ### 管線架構（Phase 4.6 最終版）
 
@@ -201,13 +202,13 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ### AI 介入規則（已驗證）
 
-| 原則 | 實作 |
-|------|------|
-| AI 只做語義判斷 | Role 分類送 AI；Figure/Equation 由 block_type 直接推斷 |
+| 原則                 | 實作                                                       |
+| -------------------- | ---------------------------------------------------------- |
+| AI 只做語義判斷      | Role 分類送 AI；Figure/Equation 由 block_type 直接推斷     |
 | Section context 注入 | 每個 block 附帶 current_section，解決填充 / 計算題分類失靈 |
-| 規則引擎做結構裁決 | STEM_REGEX 作為題號格式最終驗證，AI 無法覆蓋 |
-| confidence 門檻 | < 0.7 標記 needs_review（可於 ai_config.yaml 調整） |
-| 模型可配置 | ai_config.yaml 指定 model / api_key_env，不硬寫程式碼 |
+| 規則引擎做結構裁決   | STEM_REGEX 作為題號格式最終驗證，AI 無法覆蓋               |
+| confidence 門檻      | < 0.7 標記 needs_review（可於 ai_config.yaml 調整）        |
+| 模型可配置           | ai_config.yaml 指定 model / api_key_env，不硬寫程式碼      |
 
 ### Phase 4.5 完成項目（2026-04-03）
 
@@ -221,35 +222,38 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ### Phase 4.5 測試結果（sample1，2026-04-03）
 
-| 項目 | 結果 |
-|------|------|
-| corrected_content 產出數 | 12 個 block |
-| 修正正確 | 9/12（運算符補全、缺字修正、亂碼還原） |
-| 修正失敗（未改） | 1/12：Q7 選項(B) `∠` → 仍回傳 `∠` |
-| 過度修正 | 1/12：填充題 Q1 空白推斷負號（語意變更） |
-| Review Word diff 顯示 | ✅ 已實作 |
+| 項目                     | 結果                                     |
+| ------------------------ | ---------------------------------------- |
+| corrected_content 產出數 | 12 個 block                              |
+| 修正正確                 | 9/12（運算符補全、缺字修正、亂碼還原）   |
+| 修正失敗（未改）         | 1/12：Q7 選項(B) `∠` → 仍回傳 `∠`        |
+| 過度修正                 | 1/12：填充題 Q1 空白推斷負號（語意變更） |
+| Review Word diff 顯示    | ✅ 已實作                                |
 
 ### OCR 修正通病分析
 
-| 問題 | 案例 | 根因 | 是否系統性 |
-|------|------|------|----------|
-| 孤立字元無法辨識 | `∠` 未修正為 `乙` | 單 block 截圖範圍太小，無選項 ABCD 上下文 | **是** |
-| 過度修正語意 | 空白間距 → 推斷負號 | prompt 未限制「僅修正視覺可確認錯誤」 | **是** |
+| 問題             | 案例                | 根因                                      | 是否系統性 |
+| ---------------- | ------------------- | ----------------------------------------- | ---------- |
+| 孤立字元無法辨識 | `∠` 未修正為 `乙`   | 單 block 截圖範圍太小，無選項 ABCD 上下文 | **是**     |
+| 過度修正語意     | 空白間距 → 推斷負號 | prompt 未限制「僅修正視覺可確認錯誤」     | **是**     |
 
 ### 二次驗證設計（暫不實作，待更多樣本）
 
 **方案 A：整題圖像驗證**（不需答案卷）
+
 - 以 entity 為單位截取完整題目區域（stem 頂 → 最後 option 底）
 - 送 Vision：完整圖片 + 所有 corrected_content → 輸出最終修正建議
 - 解決小 block 無 context 問題（`∠/乙` 在 ABCD 並排時可正確判斷）
 - CLI：`--second-verify`（待實作）
 
 **方案 B：答案卷驗算**（需 answer_key.json）
+
 - 使用者提供 `{"Q1": "C", "Q2": "D", ...}`，AI 驗算修正後題目並比對
 - 可抓出過度修正語意的錯誤
 - CLI：`--verify-answers`（待規劃）
 
 **建議執行序列：**
+
 ```
 第一輪：--verify --correct      ← 已完成
 第二輪：--second-verify         ← 整題圖像重驗（待實作）
@@ -260,21 +264,21 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 對 sample2/3/4/5 執行完整 Phase 4 管線（classify → verify → correct → group → review-word），沿用 20260330_01 OCR 輸出（跳過 Marker 重跑）。
 
-| 樣本 | Blocks | OCR 問題 | 修正數 | 題目實體 |
-|------|--------|---------|--------|---------|
-| sample2(HA114) | 18 | 8 | 8 | 9 |
-| sample3(KA114) | 65 | 16 | 16 | 18 |
-| sample4(M) | 18 | 7 | 7 | 9 |
-| sample5(NA114figure) | 74 | 16 | 16 | 22 |
+| 樣本                 | Blocks | OCR 問題 | 修正數 | 題目實體 |
+| -------------------- | ------ | -------- | ------ | -------- |
+| sample2(HA114)       | 18     | 8        | 8      | 9        |
+| sample3(KA114)       | 65     | 16       | 16     | 18       |
+| sample4(M)           | 18     | 7        | 7      | 9        |
+| sample5(NA114figure) | 74     | 16       | 16     | 22       |
 
 **通病確認（跨 4 份樣本）：**
 
-| 通病 | 出現次數 | 是否系統性 |
-|------|---------|----------|
-| `incomplete_question`（題幹截斷） | 32 | ✅ 全 4 份 |
-| `missing_char`（缺字/符號） | 28 | ✅ 全 4 份 |
-| `broken_latex`（LaTeX 殘缺） | 13 | ✅ 全 4 份 |
-| Form 塌縮（選項全部遺失） | sample2/4 | ✅ 已知版型通病 |
+| 通病                              | 出現次數  | 是否系統性      |
+| --------------------------------- | --------- | --------------- |
+| `incomplete_question`（題幹截斷） | 32        | ✅ 全 4 份      |
+| `missing_char`（缺字/符號）       | 28        | ✅ 全 4 份      |
+| `broken_latex`（LaTeX 殘缺）      | 13        | ✅ 全 4 份      |
+| Form 塌縮（選項全部遺失）         | sample2/4 | ✅ 已知版型通病 |
 
 **Vision 修正品質：** corrected_content 產出率 100%（每份樣本 OCR 問題數 = 修正數），基本符號補全（減號、LaTeX 格式）準確率高，但孤立字元問題（`∠`→`乙`）尚未系統驗證。
 
@@ -298,12 +302,12 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ### sample2(HA114) 雙欄修復驗證（2026-04-14，場次 20260413_04）
 
-| 題目 | 修復前 | 修復後 | 來源 | 信心度 |
-|------|--------|--------|------|--------|
-| Q2, Q4, Q5 | 2–3 opts（殘缺） | 4 opts | vision_question | 0.95–0.97 |
-| Q6, Q7, Q8 | 0 opts（選項塞入題幹） | 4 opts | vision_question | 0.96–0.97 |
-| Q9, Q10 | 0 opts（無法識別） | 4 opts | vision_page | 0.93 |
-| 其餘 14 題 | 一致 | 直接保留 OCR | — | 1.0 |
+| 題目       | 修復前                 | 修復後       | 來源            | 信心度    |
+| ---------- | ---------------------- | ------------ | --------------- | --------- |
+| Q2, Q4, Q5 | 2–3 opts（殘缺）       | 4 opts       | vision_question | 0.95–0.97 |
+| Q6, Q7, Q8 | 0 opts（選項塞入題幹） | 4 opts       | vision_question | 0.96–0.97 |
+| Q9, Q10    | 0 opts（無法識別）     | 4 opts       | vision_page     | 0.93      |
+| 其餘 14 題 | 一致                   | 直接保留 OCR | —               | 1.0       |
 
 **8 道題進入仲裁，全部成功修復；0 道信心度 < 0.8。**
 
@@ -323,17 +327,17 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ### 20260417_01 試驗發現的問題（已修正）
 
-| 問題 | 現象 | 根因 | 修正方式 |
-|------|------|------|---------|
-| 【解】被視為 section 邊界 | 計算題「【解】」標記導致 section_id 遞增，後續 block 被標記為新 section | `role="section"` 被 AI 分類填入（非 continuation） | 加入 `_ANSWER_SPACE_PATTERN = re.compile(r'^【.*】')` 排除邏輯 |
-| HA114 套用 NA114 yaml 的 y_max 過濾 | sample2(HA114) 的「二、非選擇題-填充」標題（y=31）被過濾掉，填充題 Q1–Q5 誤繼承選擇題 section | NA114.yaml `ignore_regions.y_max=45` 設計針對 NA114 頁首（y=43），HA114 合法內容在 y<45 | sample2 不加 `--layout-config` 重跑 |
-| sample4 選擇題全部缺失 | 10 道選擇題未出現在 question_entities.json | M 版選擇題塌縮為 Form block，未加 `--rescue-forms` | sample4 補加 `--rescue-forms` 重跑 |
+| 問題                                | 現象                                                                                          | 根因                                                                                    | 修正方式                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| 【解】被視為 section 邊界           | 計算題「【解】」標記導致 section_id 遞增，後續 block 被標記為新 section                       | `role="section"` 被 AI 分類填入（非 continuation）                                      | 加入 `_ANSWER_SPACE_PATTERN = re.compile(r'^【.*】')` 排除邏輯 |
+| HA114 套用 NA114 yaml 的 y_max 過濾 | sample2(HA114) 的「二、非選擇題-填充」標題（y=31）被過濾掉，填充題 Q1–Q5 誤繼承選擇題 section | NA114.yaml `ignore_regions.y_max=45` 設計針對 NA114 頁首（y=43），HA114 合法內容在 y<45 | sample2 不加 `--layout-config` 重跑                            |
+| sample4 選擇題全部缺失              | 10 道選擇題未出現在 question_entities.json                                                    | M 版選擇題塌縮為 Form block，未加 `--rescue-forms`                                      | sample4 補加 `--rescue-forms` 重跑                             |
 
 ### 殘留限制（架構性，未修正）
 
-| 限制 | 說明 |
-|------|------|
-| 精熟 Q1–Q5 歸入計算題 section | sort_blocks 按 Y 軸輸出：右欄精熟題（y=504–832）位於左欄計算題（y=501）之後，assign_section_ids 線性掃描將其標為計算題 section |
+| 限制                                       | 說明                                                                                                                                |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 精熟 Q1–Q5 歸入計算題 section              | sort_blocks 按 Y 軸輸出：右欄精熟題（y=504–832）位於左欄計算題（y=501）之後，assign_section_ids 線性掃描將其標為計算題 section      |
 | ResultArbiter (page, question_no) key 衝突 | 同頁多 section 同號題目（如填充 Q1 + 計算 Q1）使用同 key 進行 cross_compare，造成 entity 順序干擾；需改為 (section_id, question_no) |
 
 ### 待處理（Phase 4 剩餘）
@@ -346,7 +350,7 @@ Step 5（展示）：EntityReviewExporter（--review-word）
 
 ---
 
-## 第五階段：SQL 題庫入庫 + 出庫（進行中，2026-04-20）
+## 第五階段：SQL 題庫入庫 + 出庫（結案，2026-04-24）
 
 ### 完成項目
 
@@ -469,35 +473,35 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 #### 現有發展方向評估
 
-| 建議方向 | 目前狀態 | 符合程度 |
-|---------|---------|---------|
-| Marker 作為 OCR 基礎（80% 準確率） | ✅ Phase 1–3 選定，Phase 4 驗證 | ✅ 完全符合 |
-| VLM 自動校對（`--correct` / `--vision-rebuild`） | ✅ Phase 4.5–4.6 已實作 | ✅ 完全符合 |
-| arbiter_confidence + has_review 欄位 | ✅ Phase 4.6 entity 已附加，Phase 5 DB 已存入 | ✅ 完全符合 |
-| HITL 審核流程狀態機（review_status 0/1/2） | ⚠️ DB schema 已補強（Phase 5.4），但介面未建 | 🔶 Schema 已就緒，UI 待建 |
-| 原始 OCR 保留（raw_stem_text）供比對 | ✅ Phase 5.4 補入 | ✅ 完全符合 |
-| 人工審核介面（圖 + 可編輯文字框） | ❌ 尚未實作 | ❌ 缺口 → Phase 5.5 |
-| SQL 分流邏輯（信心度門檻自動標記） | ✅ Phase 5.4 匯入時自動計算 review_priority | ✅ 已內建 |
+| 建議方向                                         | 目前狀態                                      | 符合程度                  |
+| ------------------------------------------------ | --------------------------------------------- | ------------------------- |
+| Marker 作為 OCR 基礎（80% 準確率）               | ✅ Phase 1–3 選定，Phase 4 驗證               | ✅ 完全符合               |
+| VLM 自動校對（`--correct` / `--vision-rebuild`） | ✅ Phase 4.5–4.6 已實作                       | ✅ 完全符合               |
+| arbiter_confidence + has_review 欄位             | ✅ Phase 4.6 entity 已附加，Phase 5 DB 已存入 | ✅ 完全符合               |
+| HITL 審核流程狀態機（review_status 0/1/2）       | ⚠️ DB schema 已補強（Phase 5.4），但介面未建  | 🔶 Schema 已就緒，UI 待建 |
+| 原始 OCR 保留（raw_stem_text）供比對             | ✅ Phase 5.4 補入                             | ✅ 完全符合               |
+| 人工審核介面（圖 + 可編輯文字框）                | ❌ 尚未實作                                   | ❌ 缺口 → Phase 5.5       |
+| SQL 分流邏輯（信心度門檻自動標記）               | ✅ Phase 5.4 匯入時自動計算 review_priority   | ✅ 已內建                 |
 
 #### 實行難點
 
-| 難點 | 說明 |
-|------|------|
-| `crop_path` 生成 | 題目區域截圖需 `fitz` 根據 entity bbox 裁切並儲存；review_tool 需在顯示前先執行此步驟 |
+| 難點                     | 說明                                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `crop_path` 生成         | 題目區域截圖需 `fitz` 根據 entity bbox 裁切並儲存；review_tool 需在顯示前先執行此步驟              |
 | `review_status = 2` 回寫 | 人工確認後需 `UPDATE questions SET review_status=2 WHERE id=?`；需 DB write 權限（GUI 開發時注意） |
-| 題目跨頁 bbox | `crop_path` 截圖對跨頁題目需多頁拼接或只截題幹所在頁 |
-| 題組子題展示（Phase 6） | 會考題本引導文 + 子題的父子關係需 `parent_group_id` 支援；Phase 5 暫不實作 |
+| 題目跨頁 bbox            | `crop_path` 截圖對跨頁題目需多頁拼接或只截題幹所在頁                                               |
+| 題組子題展示（Phase 6）  | 會考題本引導文 + 子題的父子關係需 `parent_group_id` 支援；Phase 5 暫不實作                         |
 
 #### 重新規劃的子階段
 
-| 子階段 | 任務 | 狀態 |
-|--------|------|------|
-| Phase 5.1 | DB 初始化 + 入庫程式 | ✅ 結案 |
-| Phase 5.2 | CLI 出庫 + 出庫 GUI（樣本 Listbox + 單題瀏覽） | ✅ 結案 |
-| Phase 5.3 | GUI LaTeX → Unicode 轉換 + 結構化排版 | ✅ 結案 |
+| 子階段    | 任務                                                                                  | 狀態    |
+| --------- | ------------------------------------------------------------------------------------- | ------- |
+| Phase 5.1 | DB 初始化 + 入庫程式                                                                  | ✅ 結案 |
+| Phase 5.2 | CLI 出庫 + 出庫 GUI（樣本 Listbox + 單題瀏覽）                                        | ✅ 結案 |
+| Phase 5.3 | GUI LaTeX → Unicode 轉換 + 結構化排版                                                 | ✅ 結案 |
 | Phase 5.4 | Schema 補強（HITL 欄位：review_status / review_priority / raw_stem_text / crop_path） | ✅ 結案 |
-| Phase 5.5 | `review_tool.py` — HITL 審核介面（題目原圖 + 可編輯文字框，review_status 回寫） | ✅ 結案 |
-| Phase 6 | 會考題本擴展（題組 / 單欄版型 / CAP.yaml） | ⏳ 待規劃 |
+| Phase 5.5 | `review_tool.py` — HITL 審核介面（題目原圖 + 可編輯文字框，review_status 回寫）       | ✅ 結案 |
+| Phase 6   | 會考題本擴展（題組 / 單欄版型 / CAP.yaml）                                            | ✅ 結案 |
 
 #### Phase 5.5 設計草案（`review_tool.py`）
 
@@ -518,39 +522,53 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 ---
 
-## 第六階段：會考題本擴展（進行中）
+## 第六階段：會考題本擴展（結案，2026-04-25）
 
 ### 與一般考卷的關鍵差異
 
-| 差異項 | 一般校用考卷 | 台灣國中會考題本 |
-|--------|-----------|----------------|
-| 版面 | 雙欄 | 單欄（多為 A4 兩頁一組） |
-| 題組 | 無（每題獨立） | 有（引導文 + 2–3 子題） |
-| 資訊密度 | 中 | 高（圖文更緊密） |
-| 標題格式 | 「一、選擇題」 | 更複雜的分題說明 |
+| 差異項   | 一般校用考卷   | 台灣國中會考題本         |
+| -------- | -------------- | ------------------------ |
+| 版面     | 雙欄           | 單欄（多為 A4 兩頁一組） |
+| 題組     | 無（每題獨立） | 有（引導文 + 2–3 子題）  |
+| 資訊密度 | 中             | 高（圖文更緊密）         |
+| 標題格式 | 「一、選擇題」 | 更複雜的分題說明         |
 
 ### 完成進度（Steps 0-4，2026-04-25）
 
-| 步驟 | 說明 | 狀態 |
-|------|------|------|
-| Step 0 | 試驗萃取（113P_Math.pdf），確認節標題文字與區塊格式 | ✅ |
-| Step 1 | 新增 `layout_configs/CAP.yaml`（section_gate / decoration_patterns） | ✅ |
-| Step 2 | 擴充 `entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾） | ✅ |
-| Step 3 | 擴充 `db_init.py`（parent_id / subquestion_no 欄位 + 更新 UNIQUE） | ✅ |
-| Step 4 | 擴充 `db_importer.py`（兩階段匯入，parent_id 回填） | ✅ |
-| Step 5 | `review_tool.py` 群組審閱面板 | 📋 待實作 |
-| Step 6 | `db_exporter_gui.py` 父子關係輸出 | 📋 待實作 |
+| 步驟   | 說明                                                                  | 狀態 |
+| ------ | --------------------------------------------------------------------- | ---- |
+| Step 0 | 試驗萃取（113P_Math.pdf），確認節標題文字與區塊格式                   | ✅   |
+| Step 1 | 新增 `layout_configs/CAP.yaml`（section_gate / decoration_patterns）  | ✅   |
+| Step 2 | 擴充 `entity_grouper.py`（SUBQ_REGEX + 父子關係 + section_gate 過濾） | ✅   |
+| Step 3 | 擴充 `db_init.py`（parent_id / subquestion_no 欄位 + 更新 UNIQUE）    | ✅   |
+| Step 4 | 擴充 `db_importer.py`（兩階段匯入，parent_id 回填）                   | ✅   |
+| Step 5 | `review_tool.py` 群組審閱面板                                         | ✅   |
+| Step 6 | `db_exporter_gui.py` 父子關係輸出                                     | ✅   |
 
 **驗證結果（113P_Math.pdf）：**
+
 - 選擇題 25 道（q1–q25）全部正確入庫，`question_type=choice` ✓
 - 非選擇題父題 2 道（`type=open`，`parent_id=NULL`）✓
 - 非選擇題子題 4 道（`type=open_subquestion`，`parent_id` 正確指向父題）✓
 - 零筆作答說明頁之虛假題目（section_gate 過濾生效）✓
 
 **關鍵實作細節：**
+
 - `section_gate: "部分:"` 在 CAP.yaml 中定義；EntityGrouper 只在 section_label 含此字串的節收集題目
 - `assign_section_ids()` 修正：`role="decoration"` 的 SectionHeader 不再作為節邊界（防止「請閱讀下列敘述後」等 SectionHeader 誤分節）
 - NA114/HA114 不受影響（無 `section_gate` 設定，預設收集所有節的題目）
+
+### 完成項目（Steps 5–6，2026-04-25）
+
+- [x] **Step 5：`review_tool.py` 非選擇題群組審閱面板**
+  - 非選擇題父題（`question_type=open`）：側欄改為「子題區」，動態列出所有子題可編輯 Text（`_load_subquestion_widgets()`）
+  - 「確認審核」同時寫回父題 `stem_text` + 各子題 `stem_text` + 全體 `review_status=2`
+  - 群組截圖：`_add_entity_bboxes()` 收集父題 + 所有子題 entity 的 bbox 取聯集，單次截圖呈現完整題組
+
+- [x] **Step 6：`db_exporter_gui.py` + `db_exporter.py` 子題展開**
+  - 非選擇題父題附帶 `subquestions` 列表（`_load_subquestions()`）
+  - 瀏覽窗格中子題以 `(1) ... (2) ...` 格式縮排顯示
+  - 匯出 Word 時子題依序展開渲染，`_SUBQ_PREFIX_RE` 去除重複子題號前綴
 
 ### 架構調整（已完成部分）
 
@@ -564,52 +582,113 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 ---
 
-## 第七階段：專案全面視窗介面化（待規劃）
+## 第七階段：專案全面視窗介面化（結案，2026-05-03）
 
-### 目標
+### 完成的三套 GUI
 
-將所有需要人工操作的管線步驟統一為視窗介面，消除對命令列的依賴，降低非技術使用者的操作門檻。
+| 工具     | 檔案                     | 功能                                                             |
+| -------- | ------------------------ | ---------------------------------------------------------------- |
+| 入庫 GUI | `src/db_importer_gui.py` | PDF 選擇、版型自動偵測、管線旗標、背景執行、彩色 Log、持久化日誌 |
+| 人工審核 | `src/review_tool.py`     | 題目截圖、LaTeX 即時預覽、子題群組面板、人工校正                 |
+| 出庫 GUI | `src/db_exporter_gui.py` | 篩選題目、預覽、匯出 Word、子題展開渲染                          |
 
-### 現有視窗介面
+### Phase 7 完成項目
 
-| 工具 | 檔案 | 功能 |
-|------|------|------|
-| 出庫 GUI | `src/db_exporter_gui.py` | 篩選題目、預覽、匯出 Word |
-| 人工審核 | `src/review_tool.py` | 題目截圖、LaTeX 預覽、人工校正 |
+#### 入庫 GUI（`src/db_importer_gui.py`，2026-05-02）
 
-### 計畫新增：入庫 GUI（`src/db_importer_gui.py`）
+- [x] PDF 選擇 + 版型自動偵測（掃描 `layout_configs/` 目錄）
+- [x] 管線旗標 Checkbutton：`--classify` / `--verify` / `--correct` / `--math-fix` / `--group` / `--vision-rebuild`
+- [x] 跳過 OCR（`--json` 模式）Checkbutton
+- [x] API Key 摺疊輸入框（預設收起，展開才可見）
+- [x] 背景兩階段執行（Marker OCR → Phase 4 管線，`subprocess` + thread）
+- [x] 彩色 Log 窗格（error=紅、warn=橘、ok=綠、info=灰）
+- [x] tqdm 進度列摺疊（`TERM=dumb`，不污染 Log）
+- [x] 持久化日誌：`data/output/logs/importer_YYYYMMDD_HHMMSS.log`
+- [x] 修正：MuPDF 結構樹錯誤標為橘色警告（非紅色錯誤）
+- [x] 修正：GPU 冷啟動警告（首頁 Layout 辨識約 2–3 分鐘，屬正常現象）
+- [x] AI 旗標啟用時彈出 API Key 未設定警告（含 `--math-fix`）
 
-**功能需求：**
+#### Phase 7a：MathFixer（`src/math_fixer.py`，2026-05-02）
 
-| 功能 | 說明 |
-|------|------|
-| PDF 選擇 | 拖放或瀏覽，支援多份 PDF 批次選取 |
-| 版型選擇 | Combobox 列出 `layout_configs/` 下所有 YAML |
-| 管線選項 | Checkbutton 控制各 Phase 4 旗標（`--classify`、`--verify`、`--correct`、`--group`、`--vision-rebuild`） |
-| 進度顯示 | 即時捲動 Log 窗格，顯示各步驟輸出 |
-| DB 路徑 | Entry 指定目標 SQLite 檔案，預設 `data/examdb.sqlite` |
-| 執行 / 中止 | 背景執行管線（`threading`），支援中止按鈕 |
+- [x] 新模組：數學公式精準修復，使用數學專項 Prompt + 3x 高解析度截圖
+- [x] 整合進 `src/main.py` Step 2c（`--correct` 之後、`--group` 之前）
+- [x] `--math-fix` CLI 旗標（需搭配 `--input` PDF）
 
-**設計原則：**
-- 與現有 `src/main.py` CLI 管線共用底層邏輯，GUI 只負責組裝參數並呼叫
-- tkinter（零依賴，與出庫 GUI 一致）
-- 視窗大小與佈局參考 `db_exporter_gui.py` 風格
+#### 重要 Bug 修正（2026-05-02）
 
-### 整合啟動器（選項，Phase 7 末期評估）
+- [x] **`entity_grouper.py`**：`stem_text` 改用 `corrected_content` 優先（原用 `content`，致 `--correct` / `--math-fix` 修正結果不入庫）
+- [x] **`db_exporter_gui.py`**：`latex_to_unicode()` 新增 `\dfrac` 支援（原只處理 `\frac`，MathFixer/OcrCorrector 輸出的 `\dfrac{3}{8}` 預覽顯示為 `38`）
 
-`src/launcher.py`：單一視窗選單，一鍵開啟入庫 GUI / 審核工具 / 出庫 GUI，作為整個系統的統一入口。
+### Phase 7b：MathFixer 擴展觸發條件（2026-05-03）
+
+解決 Q11/Q15/Q16 等「純文字數學」block 未被修正的問題（OCR 輸出 `n2`、`4 3`、`1 2`，無任何 LaTeX 標記）：
+
+| 新條件 | 觸發模式                                 | 目標案例                               |
+| ------ | ---------------------------------------- | -------------------------------------- |
+| 條件 6 | 短 block（≤ 30 字元）含 `數字 空格 數字` | Q15 `(C) 4 3` → `$\dfrac{4}{3}$`       |
+| 條件 7 | 含 U+2212 減號（`−`）且有字母+數字相鄰   | Q11 `n2 − n − 3` → `$n^2 - n - 3$`     |
+| 條件 8 | 含選項標籤 + 數字空格數字（嵌入式分數）  | Q16 `(A) 1 2(B)...` → `$\dfrac{1}{2}$` |
+
+**雙 Prompt 路由：**
+
+- 純數學 block（無中文）→ `SYSTEM_PROMPT`（只輸出 LaTeX）
+- 混合型 block（含中文題幹）→ `SYSTEM_PROMPT_MIXED`（保留中文，只轉換 inline 數學）
+
+**Skip 條件強化：**
+
+- 舊邏輯：`corrected_content` 長度 ≥ content → 無條件跳過
+- 新邏輯：`corrected_content` 存在且含 `$` 或 `\` → 才跳過；無 LaTeX 標記的舊修正仍允許 math_fix 介入
+
+### 整合啟動器
+
+`src/launcher.py`：選用，Phase 7 末期評估，目前三套 GUI 各自獨立執行即可。
 
 ---
 
-## 第八階段：系統整合測試與正式部署（待規劃）
+## 第八階段：系統整合測試與正式部署（結案，2026-05-03）
 
-### 目標
+### 完成項目
 
-在完整 GUI 化後，對全部流程進行端對端測試（多份真實考卷），確認跨版型相容性，準備正式使用環境。
+#### Step 8.1：E2E 煙霧測試腳本（`tests/smoke_test.py`）
 
-### 計畫項目
+- [x] 支援 `--format na114|ha114|cap --all`（三種版型）
+- [x] `--skip-ocr` 模式（重用既有 JSON，加快速度）
+- [x] 自動驗收 5 項指標：blocks 數 > 0、question_entities 存在且不為空、題數達到最低門檻、question_no 不重複、stem_text 覆蓋率 ≥ 80%
+- [x] 輸出至 `data/output/smoke_tests/<timestamp>/`
 
-1. 端對端測試：NA114（雙欄）+ CAP（單欄會考）+ HA114（外框選擇）至少各一份
-2. 錯誤處理補強：GUI 層對各步驟異常給出友善提示（不 crash 到 traceback）
-3. 打包方案評估：`PyInstaller` 單檔可執行檔，或 `requirements.txt` + 安裝說明文件
-4. 使用說明文件：面向非技術使用者的操作手冊（含截圖）
+#### Step 8.2：GUI 異常處理補強（4 個檔案）
+
+| 檔案                     | 修正內容                                                                                                  |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `src/main.py`            | 頂層 `try/except`：crash 改為 `❌ 執行失敗：{e}` + `sys.exit(1)`                                          |
+| `src/db_importer_gui.py` | stdout 讀取迴圈加 `try/except OSError`；log 檔 open 失敗時 fallback 至 `io.StringIO()`（in-memory）       |
+| `src/db_exporter_gui.py` | `OperationalError` 依錯誤類型給出中文提示（「結構不符，請重新入庫」）；`makedirs` 加 `try/except OSError` |
+| `src/review_tool.py`     | `_load_db()` 例外後明確 `self._conn = None` 並關閉舊連線，防止後續連鎖崩潰                                |
+
+#### Step 8.3：部署環境整理
+
+- [x] `requirements_marker.txt`：補全所有套件版本號（驗證日期 2026-05-03）
+- [x] `INSTALL.md`：Python 3.11 安裝 → venv 建立 → API Key 設定 → DB 初始化 → 煙霧測試驗收（含常見問題表）
+
+#### Step 8.4：應用程式圖標與桌面捷徑
+
+**圖標**（`assets/icons/`）：
+
+| 檔案 | 對應 GUI | 圖示說明 |
+|------|---------|---------|
+| `importer.ico` | 入庫 | 數學試卷流入資料庫 |
+| `review.ico` | 審核 | 放大鏡審閱公式 |
+| `exporter.ico` | 出庫 | 印表機輸出試卷 |
+
+- 來源：使用者提供三張 1376×768 插圖 PNG（`assets/icons/input/output/review.png`）
+- `create_icons.py`：置中裁切為正方形 → 各尺寸獨立 resize → 手動組裝 ICO 二進位（6 尺寸：16/32/48/64/128/256px，全 PNG 壓縮格式）
+  - PIL 的 `sizes=` 與 `append_images=` 對 ICO 均有缺陷（只寫入單幀），改以手動組裝確保 Windows 正確讀取每個尺寸
+- [x] 三個 `.bat` 啟動器（`launch_importer/review/exporter.bat`，使用 `pythonw.exe` 不顯示終端機視窗）
+- [x] `setup_desktop_shortcuts.ps1`：一鍵在桌面建立帶客製圖標的 `.lnk` 捷徑，`WindowStyle=7` 防止 cmd 視窗閃爍
+
+#### Step 8.5：使用說明文件（`docs/user_guide.md`）
+
+- [x] 三套 GUI 完整操作流程（入庫 / 審核 / 出庫）
+- [x] 管線旗標對照表（功能 + 是否需要 API）
+- [x] CLI 進階使用（含常用指令範例）
+- [x] 版型對應表（NA114 / CAP / HA114 / KA114）

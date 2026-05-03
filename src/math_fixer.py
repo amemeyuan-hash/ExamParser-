@@ -14,10 +14,13 @@
 #   3. content 含 \begin{cases} 但缺少 \\ 分行（聯立方程式只剩一行）
 #   4. content 含 \frac 但缺少 }{ （分母截斷）
 #   5. $...$  內容去除 $ 後長度 < 5 char（inline formula 幾乎空白）
+#   6. 短 block（≤ 30 字元）含「數字 空格 數字」→ 平文字分數（如 4 3、1 2）
+#   7. 含 U+2212 減號（−）且有字母+數字相鄰 → 多項式缺失上標（如 n2 − n − 3）
+#   8. 含「選項標籤 + 數字空格數字」→ 嵌入式平文字分數選項（如 (A) 1 2(B) 1 3）
 #
 # 不觸發：
 #   - content 為空字串（圖片式公式，無文字可比對）
-#   - 已有 corrected_content 且長度 >= 原 content（已由 --correct 修正過）
+#   - corrected_content 已含 LaTeX 標記（$ 或 \）且長度 >= 原 content
 #
 # 使用方式：
 #   fixer = MathFixer("ai_config.yaml", "data/input/sample.pdf")
@@ -34,6 +37,7 @@ class MathFixer:
     將結果寫入 block["corrected_content"]（原始 content 保留不動）。
     """
 
+    # 純數學 block（Equation、獨立公式、短選項）：只輸出 LaTeX
     SYSTEM_PROMPT = (
         "你是專業數學 LaTeX 轉換器，負責從試卷掃描圖片中精確提取數學公式。\n"
         "\n"
@@ -42,11 +46,26 @@ class MathFixer:
         "2. 聯立方程組（圖中有大括號包住多個方程）：\n"
         "   必須使用 \\begin{cases} ... \\end{cases}，每個方程式以 \\\\ 分行\n"
         "   範例：\\begin{cases} y=4x+8 \\\\ y=2x+3 \\end{cases}\n"
-        "3. 分式：\\frac{分子}{分母}（確保分子與分母括號均完整閉合）\n"
+        "3. 分式：\\dfrac{分子}{分母}（確保分子與分母括號均完整閉合）\n"
+        "   注意：圖中上下排列的兩個數字（如 4 在上、3 在下）代表分數，應輸出 \\dfrac{4}{3}\n"
         "4. 根號：\\sqrt{...}；次方根：\\sqrt[n]{...}\n"
         "5. 絕對值：\\lvert ... \\rvert\n"
         "6. 若圖片為純文字運算式（無特殊符號），直接輸出文字\n"
         "7. 若圖片中完全看不出內容，原樣回傳 OCR 文字，不做修改\n"
+        "8. 若圖中字母右上方有數字（如 n 的右上角有 2），代表次方，應輸出 n^2\n"
+    )
+
+    # 混合型 block（中文題幹 + 嵌入數學選項）：保留中文，只轉換數學
+    SYSTEM_PROMPT_MIXED = (
+        "你是專業數學 LaTeX 轉換器，負責修正試卷文字中的數學公式。\n"
+        "\n"
+        "規則（務必遵守）：\n"
+        "1. 保留圖中所有中文文字、標點、題號及結構完全不變，不可刪減任何中文內容\n"
+        "2. 只將數學式轉換為 LaTeX，每個行內公式用 $...$ 包住\n"
+        "3. 分式（圖中上下排列的兩個數字）→ $\\dfrac{分子}{分母}$\n"
+        "4. 次方（字母右上角的數字，如 n 的右上角有 2）→ $n^2$\n"
+        "5. 輸出完整全文（含題幹、所有選項），不可省略任何內容\n"
+        "6. 若圖片中完全看不出內容，原樣回傳 OCR 文字，不做修改\n"
     )
 
     USER_PROMPT_TMPL = (
@@ -108,7 +127,12 @@ class MathFixer:
                         continue
 
                     ocr_text = b.get("corrected_content") or b.get("content") or ""
-                    result = self._call_vision(img_b64, ocr_text)
+                    prompt = (
+                        self.SYSTEM_PROMPT_MIXED
+                        if self._is_mixed_block(b)
+                        else self.SYSTEM_PROMPT
+                    )
+                    result = self._call_vision(img_b64, ocr_text, system_prompt=prompt)
                     if result:
                         b["corrected_content"] = result
                         fixed += 1
@@ -120,6 +144,12 @@ class MathFixer:
             doc.close()
         return fixed
 
+    @staticmethod
+    def _is_mixed_block(block: dict) -> bool:
+        """block 同時含中文文字與數學模式 → 需保留中文的修復模式。"""
+        content = block.get("content") or ""
+        return bool(re.search(r'[一-鿿]', content))
+
     # ── 觸發條件 ─────────────────────────────────────────────────────────────
 
     def _should_fix(self, block: dict) -> bool:
@@ -130,10 +160,12 @@ class MathFixer:
         if not content.strip():
             return False
 
-        # 已有更長的 corrected_content → 跳過（已由 --correct 修正）
+        # 已有更長的 corrected_content → 若含 LaTeX 標記視為已修正，跳過
+        # 若無 LaTeX 標記（OcrCorrector 僅修了文字格式），繼續往下判斷
         existing = block.get("corrected_content") or ""
         if existing and len(existing) >= len(content):
-            return False
+            if '$' in existing or '\\' in existing:
+                return False
 
         # 條件 1：獨立公式 block
         if block.get("block_type") == "Equation":
@@ -157,6 +189,21 @@ class MathFixer:
             inner = content[1:-1].strip()
             if len(inner) < 5:
                 return True
+
+        # 條件 6：短 block（≤ 30 字元）含「數字 空格 數字」→ 獨立選項的平文字分數
+        #   例：(C) 4 3、(A) 1 2
+        if len(content.strip()) <= 30 and re.search(r'\d+\s+\d+', content):
+            return True
+
+        # 條件 7：含 U+2212 減號（−）且有「字母+數字」相鄰 → 多項式缺失上標
+        #   例：n2 − n − 3（U+2212 幾乎只出現在 OCR 數學式，中文自然語言不用此符號）
+        if '−' in content and re.search(r'[a-zA-Z]\d', content):
+            return True
+
+        # 條件 8：含「選項標籤 + 數字空格數字」→ 嵌入式平文字分數選項
+        #   例：(A) 1 2(B) 1 3 於長 stem block 內
+        if re.search(r'[（(][ABCD][）)]\s*\d+\s+\d+', content):
+            return True
 
         return False
 
@@ -186,9 +233,11 @@ class MathFixer:
 
     # ── Vision API ───────────────────────────────────────────────────────────
 
-    def _call_vision(self, img_b64: str, ocr_text: str) -> str | None:
+    def _call_vision(self, img_b64: str, ocr_text: str,
+                     system_prompt: str | None = None) -> str | None:
         """
         傳送截圖 + OCR 參考文字給 Claude Vision，回傳修正後的 LaTeX 字串。
+        system_prompt 為 None 時使用 SYSTEM_PROMPT（純數學模式）。
         API 失敗時回傳 None（block 保持原樣）。
         """
         try:
@@ -196,7 +245,7 @@ class MathFixer:
             msg = self.client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tok,
-                system=self.SYSTEM_PROMPT,
+                system=system_prompt or self.SYSTEM_PROMPT,
                 messages=[{
                     "role": "user",
                     "content": [

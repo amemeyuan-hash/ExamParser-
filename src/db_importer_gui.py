@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import subprocess
@@ -447,12 +448,18 @@ class ImporterApp(tk.Tk):
         pdf_stem = os.path.splitext(os.path.basename(pdf))[0]
 
         # 建立持久化日誌檔（整個 pipeline 共用）
-        os.makedirs(LOG_DIR, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self._log_path = os.path.join(LOG_DIR, f"importer_{ts}.log")
-        self.after(0, lambda: self._btn_open_log.config(state="normal"))
+        try:
+            os.makedirs(LOG_DIR, exist_ok=True)
+            self._log_path = os.path.join(LOG_DIR, f"importer_{ts}.log")
+            self.after(0, lambda: self._btn_open_log.config(state="normal"))
+            _lf: io.IOBase = open(self._log_path, "w", encoding="utf-8")
+        except OSError as e:
+            self._log(f"⚠ 無法建立日誌檔（{e}），僅記錄至畫面\n", "warn")
+            self._log_path = None
+            _lf = io.StringIO()
 
-        with open(self._log_path, "w", encoding="utf-8") as lf:
+        with _lf as lf:
             lf.write(f"=== ExamParser 入庫日誌 {ts} ===\n")
             lf.write(f"PDF     : {pdf}\n")
             lf.write(f"場次目錄 : {rundir}\n")
@@ -596,35 +603,41 @@ class ImporterApp(tk.Tk):
 
         tqdm_buf: list[str] = []   # 目前批次的 tqdm 行緩衝
 
-        for raw_line in self._proc.stdout:
-            if not self._running:
-                break
+        try:
+            for raw_line in self._proc.stdout:
+                if not self._running:
+                    break
 
-            line = raw_line.rstrip("\n")
+                line = raw_line.rstrip("\n")
 
-            # 所有原始行寫入持久化日誌（含 tqdm，便於事後回溯）
+                # 所有原始行寫入持久化日誌（含 tqdm，便於事後回溯）
+                if log_file:
+                    log_file.write(line + "\n")
+                    log_file.flush()
+
+                # ── GUI Log：tqdm 行摺疊 ──────────────────────────────────────────
+                if self._TQDM_RE.search(line):
+                    tqdm_buf.append(line)
+                    m = self._TQDM_SUMMARY_RE.search(line)
+                    if m:
+                        self._status(
+                            f"{m.group(1).strip()}: {m.group(2)}%"
+                            f" ({m.group(3)}/{m.group(4)})"
+                        )
+                    if line.lstrip().startswith("100%") or ": 100%|" in line:
+                        self._log(line + "\n", "")
+                        tqdm_buf.clear()
+                else:
+                    if tqdm_buf:
+                        self._log(tqdm_buf[-1] + "\n", "")
+                        tqdm_buf.clear()
+                    if line:
+                        self._log(line + "\n", self._line_tag(line))
+        except OSError as e:
+            msg = f"✗ 子程序輸出中斷：{e}\n"
+            self._log(msg, "error")
             if log_file:
-                log_file.write(line + "\n")
-                log_file.flush()
-
-            # ── GUI Log：tqdm 行摺疊 ──────────────────────────────────────────
-            if self._TQDM_RE.search(line):
-                tqdm_buf.append(line)
-                m = self._TQDM_SUMMARY_RE.search(line)
-                if m:
-                    self._status(
-                        f"{m.group(1).strip()}: {m.group(2)}%"
-                        f" ({m.group(3)}/{m.group(4)})"
-                    )
-                if line.lstrip().startswith("100%") or ": 100%|" in line:
-                    self._log(line + "\n", "")
-                    tqdm_buf.clear()
-            else:
-                if tqdm_buf:
-                    self._log(tqdm_buf[-1] + "\n", "")
-                    tqdm_buf.clear()
-                if line:
-                    self._log(line + "\n", self._line_tag(line))
+                log_file.write(msg)
 
         if tqdm_buf:
             self._log(tqdm_buf[-1] + "\n", "")

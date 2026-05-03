@@ -449,8 +449,14 @@ class ExporterApp(tk.Tk):
             ]
             total_q = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
             conn.close()
+        except sqlite3.OperationalError as e:
+            msg = "資料庫結構不符，請重新執行入庫流程" if "no such table" in str(e) else str(e)
+            self._set_status(f"❌ 資料庫錯誤：{msg}")
+            messagebox.showerror("資料庫錯誤", msg)
+            return
         except Exception as e:
-            self._set_status(f"❌ 資料庫錯誤：{e}")
+            self._set_status(f"❌ 無法開啟資料庫：{e}")
+            messagebox.showerror("資料庫錯誤", str(e))
             return
 
         self.source_listbox.delete(0, tk.END)
@@ -555,7 +561,10 @@ class ExporterApp(tk.Tk):
         from datetime import datetime
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         init_file = f"questions_{ts}.txt"
-        os.makedirs(DEFAULT_OUTPUT, exist_ok=True)
+        try:
+            os.makedirs(DEFAULT_OUTPUT, exist_ok=True)
+        except OSError:
+            pass
         path = filedialog.asksaveasfilename(
             title="選擇輸出路徑",
             defaultextension=".txt",

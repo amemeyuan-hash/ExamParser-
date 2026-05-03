@@ -341,8 +341,26 @@ class ReviewApp(tk.Tk):
             self.source_combo["values"] = ["全部"] + self._source_files
             self.source_var.set("全部")
 
+        except sqlite3.OperationalError as e:
+            if self._conn:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+            self._conn = None
+            msg = "資料庫結構不符，請重新執行入庫流程" if "no such table" in str(e) else str(e)
+            self._set_status(f"❌ 資料庫錯誤：{msg}")
+            messagebox.showerror("資料庫錯誤", msg)
+            return
         except Exception as e:
-            self._set_status(f"❌ 資料庫錯誤：{e}")
+            if self._conn:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+            self._conn = None
+            self._set_status(f"❌ 無法開啟資料庫：{e}")
+            messagebox.showerror("資料庫錯誤", str(e))
             return
 
         # 套用初始篩選（include_reviewed=False, source=全部）

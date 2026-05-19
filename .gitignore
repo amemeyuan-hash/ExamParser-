@@ -1,0 +1,25 @@
+# 虛擬環境（各工具獨立 venv，體積龐大不入版控）
+venv_*/
+
+# 實驗輸出（可重新執行產生，不入版控）
+data/output/
+
+# 資料庫實體檔（由 db_init.py 重建，原始資料不入版控）
+data/database/
+*.db
+
+# 考卷 PDF（版權敏感，請自備）
+data/input/
+tmp_*.xml
+
+# Python 編譯快取
+__pycache__/
+*.pyc
+*.pyo
+
+# AI API 設定（含 api_key_env 指向，不入版控）
+ai_config.yaml
+
+# 編輯器與工具設定（本機專屬，不共用）
+.claude/
+.vscode/

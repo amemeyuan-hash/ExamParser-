@@ -1,0 +1,56 @@
+# layout_configs/CAP.yaml
+# 版型：台灣國中教育會考數學題本（CAP = Curriculum-Aligned Paper）
+# 適用：113P_Math.pdf、114P_Math.pdf
+#
+# 結構特點：
+#   - 單欄版面（sort_blocks 依幾何判斷自然處理，此欄位僅作說明用）
+#   - 前半：選擇題（1~25 題），題目為 Text/ListItem block，選項 (A)(B)(C)(D)
+#   - 後半：非選擇題（1~2 題），父題 + 子題 (1)(2)(3) 結構
+#   - 第一頁為作答說明頁，所有 SectionHeader 應標為 decoration
+
+version: "CAP"
+
+layout:
+  type: "single_column"   # 說明用；sort_blocks 不讀此欄，幾何自動判斷
+
+ignore_regions:
+  - name: "page_header"
+    y_max: 50             # 頁頂 50pt 以內過濾（頁碼等）；第一部分/第二部分標題 y0≈54，不受影響
+
+# 無 SectionHeader 型分節線（考卷正文的分節分隔符為 Text block，由 subsection_pattern 處理）
+section_dividers: []
+
+# 標記 Text/ListItem 型節標題為 role="section"
+# 匹配：「第一部分:選擇題(1~25題)」、「第二部分:非選擇題 (1 ~ 2 題 )」
+subsection_pattern: "^第[一二三四]部分"
+
+# 僅在 section_label 含此字串的節中收集題目 entity（用於過濾作答說明頁）
+# 真正的考題節標籤含「部分:」（含冒號與描述），指示頁節標籤不含此組合
+section_gate: "部分:"
+
+# 啟用規則備援分類（無 AI role 時的啟發式處理）
+# 效果：role=None 且符合 (A)/(B)/(C)/(D) → 自動歸為選項；其餘有內容文字 → 合入題幹接續
+# 同時觸發後處理：從 stem_text 中拆解嵌入式選項（OCR 將題幹與選項合入單一 block 時）
+rule_fallback: true
+
+# 以下文字 → role="decoration"（略過，不計入題目或節標題）
+# 注意：此列表同時適用於 SectionHeader block（防止指示頁 SectionHeader 誤算為節邊界）
+decoration_patterns:
+  # 第一頁作答說明頁 SectionHeader
+  - "數學科試題本"
+  - "請不要翻到次頁"
+  - "讀完本頁的說明"
+  - "請閱讀以下測驗作答說明"
+  - "測驗說明"
+  - "注意事項"
+  - "作答方式"
+  - "第一部分選擇題"    # 說明頁對選擇題的說明標題（非正文分節線）
+  - "第二部分非選擇題"  # 說明頁對非選擇題的說明標題
+  # 題組引言（「請閱讀下列敘述後/選文後,回答 N ~ M 題」）避免誤建節邊界
+  - "請閱讀下列"
+  # 末頁參考公式
+  - "參考公式"
+  # 其他常見裝飾文字
+  - "準考證號碼"
+  - "座位號碼"
+  - "答對題數"

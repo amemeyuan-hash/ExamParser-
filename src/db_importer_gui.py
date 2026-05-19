@@ -110,8 +110,9 @@ class ImporterApp(tk.Tk):
         self.flag_correct   = tk.BooleanVar(value=False)
         self.flag_math_fix  = tk.BooleanVar(value=False)
         self.flag_group     = tk.BooleanVar(value=True)
-        self.flag_vision    = tk.BooleanVar(value=False)
-        self.flag_skip_ocr  = tk.BooleanVar(value=False)
+        self.flag_vision         = tk.BooleanVar(value=False)
+        self.flag_second_verify  = tk.BooleanVar(value=False)
+        self.flag_skip_ocr       = tk.BooleanVar(value=False)
         self.flag_test      = tk.BooleanVar(value=False)
 
         self._build_ui()
@@ -181,7 +182,8 @@ class ImporterApp(tk.Tk):
             ("--correct",        self.flag_correct,   "Claude Vision 自動修正"),
             ("--math-fix",       self.flag_math_fix,  "數學公式精準修復（需 API key）"),
             ("--group",          self.flag_group,     "規則聚合（必選，入庫前提）"),
-            ("--vision-rebuild", self.flag_vision,    "多源交叉驗證（慢，需 API key）"),
+            ("--vision-rebuild",  self.flag_vision,         "多源交叉驗證（慢，需 API key）"),
+            ("--second-verify",   self.flag_second_verify,  "整題截圖二次驗證（需 API key）"),
         ]
         for i, (name, var, tip) in enumerate(flags):
             col = (i % 3) * 2
@@ -220,7 +222,7 @@ class ImporterApp(tk.Tk):
     def _build_api_settings(self, parent):
         # 展開/摺疊觸發按鈕
         self._api_toggle_btn = tk.Button(
-            parent, text="▶  展開（使用 --classify / --correct / --vision-rebuild 時需填入）",
+            parent, text="▶  展開（使用 --classify / --correct / --math-fix / --second-verify / --vision-rebuild 時需填入）",
             font=_FONT_UI, relief="flat", anchor="w",
             command=self._toggle_api_frame,
         )
@@ -248,7 +250,7 @@ class ImporterApp(tk.Tk):
         if self._api_inner.winfo_ismapped():
             self._api_inner.pack_forget()
             self._api_toggle_btn.config(
-                text="▶  展開（使用 --classify / --correct / --vision-rebuild 時需填入）")
+                text="▶  展開（使用 --classify / --correct / --math-fix / --second-verify / --vision-rebuild 時需填入）")
         else:
             self._api_inner.pack(fill="x", padx=4, pady=(0, 4))
             self._api_toggle_btn.config(text="▼  摺疊")
@@ -399,15 +401,16 @@ class ImporterApp(tk.Tk):
 
         # AI 旗標啟用但 API key 未填入時警告
         ai_flags_on = (
-            self.flag_classify.get() or
-            self.flag_correct.get()  or
-            self.flag_math_fix.get() or
+            self.flag_classify.get()       or
+            self.flag_correct.get()        or
+            self.flag_math_fix.get()       or
+            self.flag_second_verify.get()  or
             self.flag_vision.get()
         )
         if ai_flags_on and not self.api_key_var.get().strip():
             if not messagebox.askyesno(
                 "警告",
-                "已勾選 AI 旗標（--classify / --correct / --math-fix / --vision-rebuild），\n"
+                "已勾選 AI 旗標（--classify / --correct / --math-fix / --second-verify / --vision-rebuild），\n"
                 "但「API 設定」區的 ANTHROPIC_API_KEY 為空。\n\n"
                 "若系統環境變數已設定可繼續；\n"
                 "否則 AI 步驟將因 API key 缺失而失敗。\n\n"
@@ -501,8 +504,9 @@ class ImporterApp(tk.Tk):
                 (self.flag_verify,    "--verify"),
                 (self.flag_correct,   "--correct"),
                 (self.flag_math_fix,  "--math-fix"),
-                (self.flag_group,     "--group"),
-                (self.flag_vision,    "--vision-rebuild"),
+                (self.flag_group,          "--group"),
+                (self.flag_vision,         "--vision-rebuild"),
+                (self.flag_second_verify,  "--second-verify"),
             ]:
                 if flag.get():
                     cmd.append(name)

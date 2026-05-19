@@ -1,0 +1,35 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+ExamParser — Taiwan Math Exam PDF Parser
+Copyright (C) 2026 AmeYuan
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+-------------------------------------------------------------------------------
+
+Third-party dependency notice:
+
+This software integrates Marker (https://github.com/VikParuchuri/marker),
+which is licensed under the GNU General Public License v3.0.
+As a derivative work incorporating GPL-3.0 code, this project is also
+distributed under GPL-3.0-or-later.
+
+Other notable dependencies and their licenses:
+  - anthropic (MIT)            https://github.com/anthropics/anthropic-sdk-python
+  - python-docx (MIT)          https://github.com/python-openxml/python-docx
+  - PyMuPDF / fitz (AGPL-3.0)  https://github.com/pymupdf/PyMuPDF
+  - PaddleOCR (Apache-2.0)     https://github.com/PaddlePaddle/PaddleOCR
+  - PyYAML (MIT)               https://github.com/yaml/pyyaml
+
+See requirements_marker.txt for the full dependency list.

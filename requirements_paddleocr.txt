@@ -1,0 +1,5 @@
+# Python 3.11 專用（paddlepaddle 尚不支援 Python 3.14）
+# 建立環境：C:\Python311\python.exe -m venv venv_paddleocr
+paddleocr==3.4.0
+paddlepaddle==3.2.2
+pymupdf>=1.27.0

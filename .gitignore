@@ -1,0 +1,14 @@
+# 虛擬環境（各工具獨立 venv，體積龐大不入版控）
+venv_*/
+
+# 實驗輸出（可重新執行產生，不入版控）
+data/output/
+
+# Python 編譯快取
+__pycache__/
+*.pyc
+*.pyo
+
+# 編輯器與工具設定（本機專屬，不共用）
+.claude/
+.vscode/

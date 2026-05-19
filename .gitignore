@@ -8,6 +8,10 @@ data/output/
 data/database/
 *.db
 
+# 考卷 PDF（版權敏感，請自備）
+data/input/
+tmp_*.xml
+
 # Python 編譯快取
 __pycache__/
 *.pyc

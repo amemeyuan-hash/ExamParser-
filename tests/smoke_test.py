@@ -20,9 +20,41 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
+
+# ── OCR 孤立字元替換偵測 ──────────────────────────────────────────────────────
+
+# 已知 Marker OCR 對台灣數學考卷的字元替換模式：(pattern, description)
+_OCR_SUBST_PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r'乙[A-Z]{2,4}'),          "∠→乙（角名：乙ABC）"),
+    (re.compile(r'乙\s*\d+\s*[°度]'),      "∠→乙（度數：乙30°）"),
+]
+
+
+def scan_ocr_substitutions(pages: list) -> list[dict]:
+    """
+    掃描 extracted_data.json pages，回傳疑似 OCR 字元替換的錯誤清單。
+    每筆含 page / block_index / field / match / desc。
+    """
+    findings = []
+    for page_obj in pages:
+        p = page_obj.get("page")
+        for i, block in enumerate(page_obj.get("blocks", [])):
+            for field in ("content", "corrected_content"):
+                text = block.get(field) or ""
+                if not text:
+                    continue
+                for pat, desc in _OCR_SUBST_PATTERNS:
+                    m = pat.search(text)
+                    if m:
+                        findings.append({
+                            "page": p, "block_index": i,
+                            "field": field, "match": m.group(), "desc": desc,
+                        })
+    return findings
 
 # ── 路徑常數 ─────────────────────────────────────────────────────────────────
 _TESTS_DIR   = os.path.dirname(os.path.abspath(__file__))
@@ -132,6 +164,7 @@ def run_scenario(name: str, skip_ocr: bool, out_root: str) -> bool:
     out_sub = os.path.join(out_dir, pdf_stem)
 
     checks: list[tuple[bool, str]] = []
+    pages: list[dict] = []
 
     # 1. extracted_data.json 存在且可解析
     ext_path = os.path.join(out_sub, "extracted_data.json")
@@ -161,17 +194,33 @@ def run_scenario(name: str, skip_ocr: bool, out_root: str) -> bool:
         f"題數 ≥ {sc['min_q']}（實際 {len(entities)}）",
     ))
 
-    # 4. question_no 不重複
-    q_nos = [e.get("question_no") for e in entities if e.get("question_no") is not None]
-    dup_free = len(q_nos) == len(set(q_nos))
-    checks.append((dup_free, f"question_no 無重複（共 {len(q_nos)} 個）"))
+    # 4. (section_id, question_no) 組合不重複（支援多大題重號的題本格式）
+    q_keys = [
+        (e.get("section_id", 0), e.get("question_no"))
+        for e in entities
+        if e.get("question_no") is not None
+    ]
+    dup_free = len(q_keys) == len(set(q_keys))
+    checks.append((dup_free, f"(section_id, question_no) 無重複（共 {len(q_keys)} 個）"))
 
     # 5. 80% 以上有 stem_text
     with_stem = sum(1 for e in entities if e.get("stem_text", "").strip())
     ratio = with_stem / len(entities) if entities else 0
     checks.append((ratio >= 0.8, f"stem_text 覆蓋率 ≥ 80%（{with_stem}/{len(entities)} = {ratio:.0%}）"))
 
-    # 6. （選用）至少 1 題含 LaTeX
+    # 6. OCR 孤立字元替換掃描（∠→乙 等已知模式）
+    if pages:
+        ocr_issues = scan_ocr_substitutions(pages)
+        block_count = sum(len(p.get("blocks", [])) for p in pages)
+        checks.append((
+            len(ocr_issues) == 0,
+            f"無 OCR 字元替換錯誤（掃描 {block_count} 個 block，發現 {len(ocr_issues)} 筆）",
+        ))
+        for iss in ocr_issues:
+            print(f"    ⚠ p{iss['page']} block[{iss['block_index']}] {iss['field']}: "
+                  f"{iss['match']!r} — {iss['desc']}")
+
+    # 7. （選用）至少 1 題含 LaTeX
     if sc["need_latex"]:
         has_latex = any(
             "$" in (e.get("stem_text") or "")

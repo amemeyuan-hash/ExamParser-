@@ -37,6 +37,14 @@ ICONS = [
         "accent": "#EAF7EF",
         "out":    os.path.join(ICONS_DIR, "exporter.ico"),
     },
+    {
+        "name":   "manager",
+        "label":  "管理",
+        "sub":    "DB",
+        "bg":     "#7B4FA6",   # 紫
+        "accent": "#F5EEFB",
+        "out":    os.path.join(ICONS_DIR, "manager.ico"),
+    },
 ]
 
 # ico 需包含多個尺寸以在各情境正確顯示

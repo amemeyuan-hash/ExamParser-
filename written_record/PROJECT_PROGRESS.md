@@ -674,11 +674,11 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 
 **圖標**（`assets/icons/`）：
 
-| 檔案 | 對應 GUI | 圖示說明 |
-|------|---------|---------|
-| `importer.ico` | 入庫 | 數學試卷流入資料庫 |
-| `review.ico` | 審核 | 放大鏡審閱公式 |
-| `exporter.ico` | 出庫 | 印表機輸出試卷 |
+| 檔案           | 對應 GUI | 圖示說明           |
+| -------------- | -------- | ------------------ |
+| `importer.ico` | 入庫     | 數學試卷流入資料庫 |
+| `review.ico`   | 審核     | 放大鏡審閱公式     |
+| `exporter.ico` | 出庫     | 印表機輸出試卷     |
 
 - 來源：使用者提供三張 1376×768 插圖 PNG（`assets/icons/input/output/review.png`）
 - `create_icons.py`：置中裁切為正方形 → 各尺寸獨立 resize → 手動組裝 ICO 二進位（6 尺寸：16/32/48/64/128/256px，全 PNG 壓縮格式）

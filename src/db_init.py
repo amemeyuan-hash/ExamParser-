@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS questions (
                                                 -- NULL = 頂層題目；非 NULL = 子題，指向父題 id
     subquestion_no          INTEGER NOT NULL DEFAULT 0,
                                                 -- 0 = 一般題目或父題；1/2/3 = 子題序號
+    -- Phase 8 新增：答案鍵驗證
+    correct_answer          TEXT,               -- 'A'/'B'/'C'/'D'，NULL 表示尚未標記
+    answer_verify_status    INTEGER DEFAULT 0,  -- 0=未驗證, 1=通過, 2=AI標記疑慮, 3=規則層結構錯誤
+    answer_verify_note      TEXT,               -- AI 問題描述（JSON 字串）
     UNIQUE (source_id, section_id, question_no, subquestion_no)
                                                 -- composite key（允許同一 question_no 有多個子題）
 );
@@ -68,7 +72,8 @@ CREATE TABLE IF NOT EXISTS options (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     question_id     INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
     label           TEXT,                       -- 'A' / 'B' / 'C' / 'D'（從 content 解析）
-    option_text     TEXT                        -- 最終文字（corrected_content 優先，否則 content）
+    option_text     TEXT,                       -- 最終文字（corrected_content 優先，否則 content）
+    corrected_text  TEXT                        -- AI 推測的完整文字（NULL 表示無修正建議）
 );
 
 -- ============================================================

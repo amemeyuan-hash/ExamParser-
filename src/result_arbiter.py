@@ -149,8 +149,8 @@ class ResultArbiter:
         for item, arb in zip(divergent, arbiter_results):
             final.append(self._build_final_entity(item["_ocr_entity"], arb))
 
-        # 按 (page, question_no) 排序（保持原順序）
-        final.sort(key=lambda e: (e.get("page", 0), e.get("question_no") or 0))
+        # 按 (section_id, question_no) 排序，確保多大題重號的題本格式順序正確
+        final.sort(key=lambda e: (e.get("section_id", 0), e.get("question_no") or 0))
         return final
 
     # ── 交叉比對 ─────────────────────────────────────────────────────────────
@@ -158,6 +158,8 @@ class ResultArbiter:
     def _cross_compare(self, ocr_entities: list, vision_pages: dict):
         """
         按 (page, question_no) 配對 OCR entities 與 Vision pages。
+        若同頁存在相同 question_no 但不同 section_id 的 entities（題本多大題重號），
+        直接標記為 consistent，不送仲裁（Vision 無 section 概念，無法安全配對）。
         回傳 (consistent_list, divergent_list)。
 
         consistent_list：直接保留的 OCR entity（含 arbiter 標記）
@@ -171,6 +173,15 @@ class ResultArbiter:
                 q_no = q.get("question_no")
                 if q_no is not None:
                     vision_index[(page_no, q_no)] = q
+
+        # 偵測同頁同題號但不同 section_id 的 entities（多大題重號）
+        from collections import Counter
+        page_qno_counts: Counter = Counter(
+            (e.get("page"), e.get("question_no"))
+            for e in ocr_entities
+            if e.get("page") is not None and e.get("question_no") is not None
+        )
+        ambiguous_keys = {k for k, v in page_qno_counts.items() if v > 1}
 
         consistent = []
         divergent = []
@@ -186,6 +197,18 @@ class ResultArbiter:
                     "chosen_source": "ocr_original",
                     "confidence": 1.0,
                     "reasoning": "無題號，跳過仲裁",
+                    "candidates": {},
+                })
+                consistent.append(entity)
+                continue
+
+            # 同頁多大題重號 → Vision 無法區分大題，跳過仲裁
+            if (page_no, q_no) in ambiguous_keys:
+                entity.setdefault("arbiter", {
+                    "was_divergent": False,
+                    "chosen_source": "ocr_original",
+                    "confidence": 1.0,
+                    "reasoning": "同頁存在多大題同號題目，跳過 Vision 仲裁",
                     "candidates": {},
                 })
                 consistent.append(entity)

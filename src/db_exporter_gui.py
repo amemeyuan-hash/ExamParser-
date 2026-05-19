@@ -605,10 +605,11 @@ class ExporterApp(tk.Tk):
         w.insert(tk.END, f"{no}.", "qno")
         w.insert(tk.END, f"  {stem}\n", "stem")
 
-        # 選擇題選項（縮排，LaTeX 轉換）
+        # 選擇題選項（優先讀 corrected_text，LaTeX 轉換）
         for opt in q['options']:
             label = opt['label'] or '?'
-            text  = _OPT_PREFIX_RE.sub('', (opt['option_text'] or '').strip())
+            raw   = opt.get('corrected_text') or opt.get('option_text') or ''
+            text  = _OPT_PREFIX_RE.sub('', raw.strip())
             text  = latex_to_unicode(text)
             w.insert(tk.END, f"({label}) {text}\n", "option")
 

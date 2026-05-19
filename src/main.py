@@ -108,6 +108,10 @@ def main():
         help="Phase 7a：數學公式精準修復，對 Equation block 及可疑 inline LaTeX"
              "使用數學專項 Prompt 重新辨識（需 --input 指定原始 PDF）"
     )
+    parser.add_argument(
+        "--second-verify", action="store_true",
+        help="Phase 4.5：對 has_review 或低信心度題目做整題截圖 Vision 二次驗證（需 --input PDF，建議先執行 --group）",
+    )
     args = parser.parse_args()
 
     # ── 模式判斷 ──────────────────────────────────────────────────────────────
@@ -165,8 +169,8 @@ def main():
         if args.review_word is not None:
             _export_review_word(json_path, args.review_word, run_dir)
 
-        if not args.word and not any([args.classify, args.verify, args.correct, args.group]) and args.review_word is None:
-            print("提示：指定 --json 時請同時加上 --word / --classify / --verify / --correct / --group / --review-word。")
+        if not args.word and not any([args.classify, args.verify, args.correct, args.group, args.second_verify]) and args.review_word is None:
+            print("提示：指定 --json 時請同時加上 --word / --classify / --verify / --correct / --group / --second-verify / --review-word。")
         return
 
     # --input 模式：OCR 提取（+ 可選 Word 輸出）
@@ -356,6 +360,30 @@ def _run_phase4(pages, json_path, run_dir, ai_cfg_path, args):
                     if e.get("arbiter", {}).get("confidence", 1.0) < 0.8
                 )
                 print(f"  仲裁完成：{rebuilt} 道題目經過重建，{low_conf} 道信心度 < 0.8 → {entity_path}")
+
+    # Step 4.5：整題截圖二次驗證（選用，需先執行 --group）
+    if getattr(args, "second_verify", False):
+        pdf_path = getattr(args, "input", None)
+        entity_path = os.path.join(run_dir, "question_entities.json")
+        if not pdf_path or not os.path.exists(pdf_path):
+            print("  ⚠ --second-verify 需要 --input 指定原始 PDF，跳過")
+        elif not os.path.exists(entity_path):
+            print("  ⚠ 找不到 question_entities.json，請先執行 --group，跳過")
+        else:
+            print("Phase 4.5：整題截圖 Vision 二次驗證中…")
+            with open(entity_path, encoding="utf-8") as f:
+                entities = json.load(f)
+            from second_verifier import SecondVerifier
+            verifier = SecondVerifier(ai_cfg_path, pdf_path)
+            entities = verifier.verify(entities)
+            with open(entity_path, "w", encoding="utf-8") as f:
+                json.dump(entities, f, ensure_ascii=False, indent=4)
+            flagged = sum(1 for e in entities if e.get("second_verify"))
+            updated = sum(
+                1 for e in entities
+                if (e.get("second_verify") or {}).get("confidence", 0) >= 0.88
+            )
+            print(f"  二次驗證完成：{flagged} 題驗證，{updated} 題已更新 stem_text → {entity_path}")
 
 
 def _export_review_word(json_path, output_path, run_dir):

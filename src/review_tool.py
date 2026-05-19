@@ -93,6 +93,11 @@ class ReviewApp(tk.Tk):
         self._option_data: list[dict] = []    # [{'id', 'label', 'widget'}]，選擇題用
         self._subquestion_data: list[dict] = []  # [{'id', 'subq_no', 'widget'}]，非選擇題群組用
         self._lf_opts: tk.LabelFrame | None = None  # 選項 / 子題 LabelFrame 引用
+        # 答案鍵驗證 UI 狀態
+        self._answer_var: tk.StringVar | None = None
+        self._option_choice_vars: dict[int, tk.StringVar] = {}   # opt_id → choice StringVar
+        self._option_manual_entries: dict[int, tk.Entry] = {}    # opt_id → manual Entry
+        self._lf_answer: tk.LabelFrame | None = None             # 答案鍵 LabelFrame 引用
 
         # ── 篩選狀態 ──
         self.source_var           = tk.StringVar(value="全部")
@@ -272,10 +277,18 @@ class ReviewApp(tk.Tk):
         self._opts_inner = tk.Frame(lf_opts)
         self._opts_inner.pack(fill=tk.BOTH, expand=True)
 
+        # 次下：答案鍵標記（選擇題專用，動態顯示/隱藏）
+        self._lf_answer = tk.LabelFrame(parent, text="答案鍵標記（選擇題）",
+                                         font=_FONT_UI, padx=4, pady=4)
+        # 不在此 pack，由 _show_answer_key_section 動態控制顯示
+        self._answer_inner = tk.Frame(self._lf_answer)
+        self._answer_inner.pack(fill=tk.X)
+
         # 最下：即時預覽（LaTeX 轉換後的可閱讀形式）
-        lf_preview = tk.LabelFrame(parent, text="預覽（LaTeX 已轉換）",
-                                    font=_FONT_UI, padx=4, pady=4)
-        lf_preview.pack(fill=tk.BOTH, expand=True, padx=6, pady=(3, 6))
+        self._lf_preview = tk.LabelFrame(parent, text="預覽（LaTeX 已轉換）",
+                                          font=_FONT_UI, padx=4, pady=4)
+        self._lf_preview.pack(fill=tk.BOTH, expand=True, padx=6, pady=(3, 6))
+        lf_preview = self._lf_preview
 
         self.preview_text = scrolledtext.ScrolledText(
             lf_preview, height=4, wrap=tk.WORD,
@@ -332,6 +345,19 @@ class ReviewApp(tk.Tk):
             self._conn = sqlite3.connect(db_path)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA foreign_keys = ON")
+
+            # Phase 8 欄位 migration（冪等，對舊 DB 自動補欄位）
+            for _sql in [
+                "ALTER TABLE questions ADD COLUMN correct_answer TEXT",
+                "ALTER TABLE questions ADD COLUMN answer_verify_status INTEGER DEFAULT 0",
+                "ALTER TABLE questions ADD COLUMN answer_verify_note TEXT",
+                "ALTER TABLE options ADD COLUMN corrected_text TEXT",
+            ]:
+                try:
+                    self._conn.execute(_sql)
+                except sqlite3.OperationalError:
+                    pass  # 欄位已存在
+            self._conn.commit()
 
             # 填充試卷 Combobox
             src_rows = self._conn.execute(
@@ -391,11 +417,14 @@ class ReviewApp(tk.Tk):
                    q.question_type, q.page, q.stem_text, q.raw_stem_text,
                    q.has_review, q.arbiter_confidence, q.review_status,
                    q.review_priority, q.crop_path,
+                   q.correct_answer, q.answer_verify_status, q.answer_verify_note,
                    s.source_file, s.source_version, s.run_dir, s.json_path
             FROM questions q
             JOIN exam_sources s ON s.id = q.source_id
             {where}
-            ORDER BY q.review_priority DESC, q.id ASC
+            ORDER BY
+                CASE WHEN q.answer_verify_status IN (2, 3) THEN 0 ELSE 1 END ASC,
+                q.review_priority DESC, q.id ASC
         """
         try:
             rows = self._conn.execute(sql, params).fetchall()
@@ -445,10 +474,12 @@ class ReviewApp(tk.Tk):
             ).pack(pady=20)
 
     def _load_choice_options(self, question_id: int):
-        """載入選擇題選項（原 _load_options 邏輯抽出）。"""
+        """載入選擇題選項（含 corrected_text diff 顯示）。"""
+        self._option_choice_vars = {}
+        self._option_manual_entries = {}
         try:
             rows = self._conn.execute(
-                "SELECT id, label, option_text FROM options "
+                "SELECT id, label, option_text, corrected_text FROM options "
                 "WHERE question_id = ? ORDER BY label",
                 (question_id,),
             ).fetchall()
@@ -465,10 +496,20 @@ class ReviewApp(tk.Tk):
             ).pack(pady=20)
             return
 
+        # 取得目前題目的 answer_verify_note（用於決定 diff UI 預設值）
+        verify_note: dict = {}
+        if self._questions:
+            q = self._questions[self._current_idx]
+            try:
+                verify_note = json.loads(q.get("answer_verify_note") or "{}")
+            except Exception:
+                pass
+
         for row in rows:
-            opt_id    = row[0]
-            label     = row[1] or "?"
-            opt_text  = row[2] or ""
+            opt_id        = row[0]
+            label         = row[1] or "?"
+            opt_text      = row[2] or ""
+            corrected_txt = row[3]  # None 或字串
 
             row_frame = tk.Frame(self._opts_inner)
             row_frame.pack(fill=tk.X, padx=2, pady=2)
@@ -476,17 +517,57 @@ class ReviewApp(tk.Tk):
             tk.Label(row_frame, text=f"{label}:", font=_FONT_BOLD,
                      width=3, anchor=tk.E).pack(side=tk.LEFT)
 
-            txt = tk.Text(row_frame, height=2, wrap=tk.WORD,
-                          font=_FONT_UI, bg="white",
-                          relief=tk.SUNKEN, bd=1)
-            sc = tk.Scrollbar(row_frame, command=txt.yview)
-            txt.configure(yscrollcommand=sc.set)
-            sc.pack(side=tk.RIGHT, fill=tk.Y)
-            txt.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
-            txt.insert(tk.END, opt_text)
-            txt.bind("<<Modified>>", self._on_opt_modified)
+            if corrected_txt:
+                # ── diff 模式：顯示原始 / AI建議 / 手動 三選一 ──
+                confidence = verify_note.get("confidence", 0.0)
+                auto_suggest = confidence >= 0.80
+                choice_var = tk.StringVar(value="corrected" if auto_suggest else "original")
+                self._option_choice_vars[opt_id] = choice_var
 
-            self._option_data.append({'id': opt_id, 'label': label, 'widget': txt})
+                diff_frame = tk.Frame(row_frame)
+                diff_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+
+                tk.Radiobutton(
+                    diff_frame, text=f"原始：{opt_text}",
+                    variable=choice_var, value="original",
+                    font=_FONT_UI,
+                ).pack(side=tk.LEFT, padx=(0, 6))
+
+                conf_str = f"（{confidence:.0%}）" if confidence else ""
+                tk.Radiobutton(
+                    diff_frame,
+                    text=f"AI建議：{corrected_txt}{conf_str}",
+                    variable=choice_var, value="corrected",
+                    font=_FONT_UI, foreground="#1a7abf",
+                ).pack(side=tk.LEFT, padx=(0, 6))
+
+                tk.Radiobutton(
+                    diff_frame, text="手動：",
+                    variable=choice_var, value="manual",
+                    font=_FONT_UI,
+                ).pack(side=tk.LEFT)
+
+                manual_entry = tk.Entry(diff_frame, width=16, font=_FONT_UI)
+                manual_entry.pack(side=tk.LEFT, padx=(2, 0))
+                self._option_manual_entries[opt_id] = manual_entry
+
+                self._option_data.append({
+                    'id': opt_id, 'label': label, 'widget': None,
+                    'has_diff': True, 'opt_text': opt_text, 'corrected_txt': corrected_txt,
+                })
+            else:
+                # ── 一般可編輯模式 ──
+                txt = tk.Text(row_frame, height=2, wrap=tk.WORD,
+                              font=_FONT_UI, bg="white",
+                              relief=tk.SUNKEN, bd=1)
+                sc = tk.Scrollbar(row_frame, command=txt.yview)
+                txt.configure(yscrollcommand=sc.set)
+                sc.pack(side=tk.RIGHT, fill=tk.Y)
+                txt.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0))
+                txt.insert(tk.END, opt_text)
+                txt.bind("<<Modified>>", self._on_opt_modified)
+
+                self._option_data.append({'id': opt_id, 'label': label, 'widget': txt, 'has_diff': False})
 
     def _load_subquestion_widgets(self, parent_id: int):
         """載入非選擇題父題的所有子題，建立可編輯文字框。"""
@@ -532,6 +613,41 @@ class ReviewApp(tk.Tk):
 
             self._subquestion_data.append({'id': sq_id, 'subq_no': sq_no, 'widget': txt})
 
+    def _show_answer_key_section(self, q: dict):
+        """顯示或隱藏答案鍵 LabelFrame（只對 choice 題顯示）。"""
+        # 清除舊內容
+        for w in self._answer_inner.winfo_children():
+            w.destroy()
+        self._answer_var = None
+
+        if q.get("question_type") != "choice":
+            self._lf_answer.pack_forget()
+            return
+
+        self._lf_answer.pack(fill="x", padx=6, pady=(3, 0), before=self._lf_preview)
+
+        # 答案選鈕 A/B/C/D
+        self._answer_var = tk.StringVar(value=q.get("correct_answer") or "")
+
+        btn_frame = tk.Frame(self._answer_inner)
+        btn_frame.pack(side=tk.LEFT)
+        for lbl in ["A", "B", "C", "D"]:
+            tk.Radiobutton(
+                btn_frame, text=lbl, variable=self._answer_var, value=lbl,
+                font=_FONT_UI,
+            ).pack(side=tk.LEFT, padx=6)
+
+        # 驗證狀態顯示
+        status = q.get("answer_verify_status") or 0
+        status_text  = {0: "未驗證", 1: "✓ 通過", 2: "AI標記疑慮", 3: "結構錯誤"}
+        status_color = {0: "gray",  1: "#27ae60", 2: "orange",      3: "red"}
+        tk.Label(
+            self._answer_inner,
+            text=status_text.get(status, ""),
+            foreground=status_color.get(status, "gray"),
+            font=_FONT_UI,
+        ).pack(side=tk.LEFT, padx=12)
+
     # ─────────────────────────────────────────────────────────────────────────
     # 即時預覽
     # ─────────────────────────────────────────────────────────────────────────
@@ -561,11 +677,23 @@ class ReviewApp(tk.Tk):
             if self._option_data:
                 lines.append("")
                 for opt in self._option_data:
-                    if not opt['widget'].winfo_exists():
-                        continue
-                    opt_raw   = opt['widget'].get("1.0", tk.END).strip()
-                    opt_clean = _OPT_PREFIX_RE.sub('', opt_raw)
-                    lines.append(f"({opt['label']})  {latex_to_unicode(opt_clean)}")
+                    if opt.get('has_diff'):
+                        # diff 模式：從 choice_var 判斷顯示哪個版本
+                        cv = self._option_choice_vars.get(opt['id'])
+                        choice = cv.get() if cv else "original"
+                        if choice == "corrected":
+                            text = opt.get('corrected_txt', '')
+                        elif choice == "manual":
+                            me = self._option_manual_entries.get(opt['id'])
+                            text = me.get().strip() if me else opt.get('opt_text', '')
+                        else:
+                            text = opt.get('opt_text', '')
+                        opt_clean = _OPT_PREFIX_RE.sub('', text)
+                        lines.append(f"({opt['label']})  {latex_to_unicode(opt_clean)}")
+                    elif opt.get('widget') and opt['widget'].winfo_exists():
+                        opt_raw   = opt['widget'].get("1.0", tk.END).strip()
+                        opt_clean = _OPT_PREFIX_RE.sub('', opt_raw)
+                        lines.append(f"({opt['label']})  {latex_to_unicode(opt_clean)}")
 
             # 非選擇題子題（群組父題展開）
             if self._subquestion_data:
@@ -599,17 +727,45 @@ class ReviewApp(tk.Tk):
         was_reviewed = (q['review_status'] == 2)
 
         try:
+            # 寫回 correct_answer（若有答案鍵 UI）
+            if self._answer_var is not None:
+                answer = self._answer_var.get().strip()
+                if answer:
+                    self._conn.execute(
+                        "UPDATE questions SET correct_answer=? WHERE id=?",
+                        (answer, q['id']),
+                    )
+
             self._conn.execute(
                 "UPDATE questions SET stem_text = ?, review_status = 2 WHERE id = ?",
                 (text, q['id']),
             )
             # 選擇題選項
             for opt in self._option_data:
-                opt_text = opt['widget'].get("1.0", tk.END).strip()
-                self._conn.execute(
-                    "UPDATE options SET option_text = ? WHERE id = ?",
-                    (opt_text, opt['id']),
-                )
+                if opt.get('has_diff'):
+                    # diff 模式：根據 choice_var 決定 corrected_text
+                    cv = self._option_choice_vars.get(opt['id'])
+                    choice = cv.get() if cv else "original"
+                    if choice == "original":
+                        self._conn.execute(
+                            "UPDATE options SET corrected_text=NULL WHERE id=?",
+                            (opt['id'],),
+                        )
+                    elif choice == "manual":
+                        me = self._option_manual_entries.get(opt['id'])
+                        manual_val = me.get().strip() if me else ""
+                        if manual_val:
+                            self._conn.execute(
+                                "UPDATE options SET corrected_text=? WHERE id=?",
+                                (manual_val, opt['id']),
+                            )
+                    # "corrected" → 保留 corrected_text 不動
+                else:
+                    opt_text = opt['widget'].get("1.0", tk.END).strip()
+                    self._conn.execute(
+                        "UPDATE options SET option_text = ? WHERE id = ?",
+                        (opt_text, opt['id']),
+                    )
             # 非選擇題子題（群組父題：一併寫回各子題 stem_text + review_status=2）
             for sq in self._subquestion_data:
                 sq_text = sq['widget'].get("1.0", tk.END).strip()
@@ -702,6 +858,9 @@ class ReviewApp(tk.Tk):
         # ── 選項 ──
         self._load_options(q['id'], q.get('question_type'))
 
+        # ── 答案鍵 ──
+        self._show_answer_key_section(q)
+
         # ── 截圖 ──
         self._load_or_generate_crop(q)
 
@@ -728,8 +887,15 @@ class ReviewApp(tk.Tk):
             w.destroy()
         self._option_data = []
         self._subquestion_data = []
+        self._option_choice_vars = {}
+        self._option_manual_entries = {}
+        self._answer_var = None
         if self._lf_opts:
             self._lf_opts.configure(text="選項（選擇題）")
+        if self._lf_answer:
+            self._lf_answer.pack_forget()
+            for w in self._answer_inner.winfo_children():
+                w.destroy()
         if msg:
             tk.Label(self._opts_inner, text="（無題目）",
                      font=_FONT_UI, fg="#aaaaaa").pack(pady=20)

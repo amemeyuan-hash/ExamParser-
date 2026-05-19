@@ -24,6 +24,12 @@ $apps = @(
         Bat     = "$ProjectRoot\launch_exporter.bat"
         Icon    = "$ProjectRoot\assets\icons\exporter.ico"
         Desc    = "ExamParser 出庫：篩選題目並匯出 Word"
+    },
+    @{
+        Name    = "ExamParser - Manager"
+        Bat     = "$ProjectRoot\launch_manager.bat"
+        Icon    = "$ProjectRoot\assets\icons\manager.ico"
+        Desc    = "ExamParser 管理：資料庫批次管理與群組分類"
     }
 )
 

@@ -154,7 +154,7 @@ class DbExporter:
             qid = q['id']
             q['options'] = [
                 dict(r) for r in conn.execute(
-                    "SELECT label, option_text FROM options WHERE question_id = ? ORDER BY id",
+                    "SELECT label, option_text, corrected_text FROM options WHERE question_id = ? ORDER BY id",
                     (qid,)
                 )
             ]
@@ -196,10 +196,11 @@ class DbExporter:
         stem = self._STEM_PREFIX_RE.sub('', (q['stem_text'] or '').strip())
         lines.append(f"{no}. {stem}")
 
-        # 選項：去除 option_text 內已有的 "(A)" 前綴
+        # 選項：優先讀 corrected_text（AI 驗證建議），去除前綴
         for opt in q['options']:
             label = opt['label'] or '?'
-            text  = self._OPT_PREFIX_RE.sub('', (opt['option_text'] or '').strip())
+            raw   = opt.get('corrected_text') or opt.get('option_text') or ''
+            text  = self._OPT_PREFIX_RE.sub('', raw.strip())
             lines.append(f"   ({label}) {text}")
 
         # 非選擇題子題（open 父題攜帶的 subquestions 列表）

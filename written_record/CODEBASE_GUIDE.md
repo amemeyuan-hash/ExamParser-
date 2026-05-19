@@ -1,7 +1,7 @@
 # 程式碼導覽：台灣考卷 PDF 解析工具
 
 > 本文件說明各階段的程式碼架構、每個檔案的功能，以及使用到的 Python 模組。
-> 目前所在分支：`ocr-experiment`（Phase 7 GUI 完成 2026-05-02；entity_grouper stem_text 修正；math_fixer 整合）
+> 目前所在分支：`ocr-experiment`（Phase 7 GUI 完成 2026-05-02；`--second-verify` 整題截圖二次驗證實作 + 測試 2026-05-05；`answer_verifier.py` 答案鍵語意完整度驗證（Phase 8）實作 2026-05-09；`db_manager_gui.py` 資料庫管理介面；ResultArbiter key 修正為 (section_id, question_no)）
 
 ---
 
@@ -13,7 +13,8 @@
         ▼
   main.py  ←── 接收 --input / --json / --word / --layout-config /
                         --classify / --verify / --correct / --math-fix /
-                        --rescue-forms / --group / --vision-rebuild / --review-word
+                        --rescue-forms / --group / --vision-rebuild /
+                        --second-verify / --review-word
         │
         ├─ [--layout-config] LayoutConfig（layout_config.py）
         │     └─ 解析版型 YAML，提供 section_dividers / filter_ignored / apply_roles
@@ -71,6 +72,16 @@
         │           entity 新增 arbiter 欄位；confidence < 0.8 → has_review = True
         │           覆寫 question_entities.json（最終版）
         │           （需 --input PDF；需先執行 --group）
+        │
+        ├─ Step 4.5 [--second-verify] ← Phase 4.5（新）
+        │     SecondVerifier（second_verifier.py）
+        │     觸發條件（任一）：has_review=True / arbiter.confidence<0.60 /
+        │                       options 空且 stem 含 "(A)"
+        │     整題 bbox 聯集截圖（3x） → Claude Vision → JSON 修正結果
+        │     confidence ≥ 0.88：直接更新 stem_text / options
+        │     confidence < 0.60：確保 has_review=True（不更新）
+        │     entity 新增 second_verify 欄位（backward-compatible）
+        │     （需 --input PDF；需先執行 --group）
         │
         └─ [--review-word] EntityReviewExporter（exporter.py）
               人工審核 Word（含 OCR 問題標注 + corrected_content diff 顯示）
@@ -160,6 +171,7 @@ python src/main.py --json data/output/extracted_data.json --word
 | `--correct` | Phase 4.5：Claude Vision 自動修正 OCR 問題，寫入 corrected_content（需提供 PDF 路徑，可透過 `--input` 或 `--json + --input`） |
 | `--group` | Phase 4：規則引擎聚合，輸出 question_entities.json（初版） |
 | `--vision-rebuild` | Phase 4.6：整頁 Vision 重建 + 多源交叉驗證 + AI 信心度評鑑（需 `--input` PDF + 先執行 `--group`） |
+| `--second-verify` | Phase 4.5：對 `has_review` 或低信心度題目截取整題 bbox 截圖送 Vision 二次驗證（需 `--input` PDF + 先執行 `--group`） |
 | `--review-word` | Phase 4：輸出人工審核 Word（含 corrected_content diff；不帶路徑則自動命名） |
 | `--ai-config` | AI API 設定 YAML 路徑（預設 `ai_config.yaml`） |
 
@@ -667,7 +679,7 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 | 方法 | 說明 |
 |------|------|
 | `arbitrate(ocr_entities, vision_pages)` | 主入口：cross_compare → 單題 Vision 重建 → 批次評鑑 → 最終 entity list |
-| `_cross_compare(ocr_entities, vision_pages)` | 按 (page, question_no) 配對，分為 consistent / divergent |
+| `_cross_compare(ocr_entities, vision_pages)` | 按 (page, question_no) 配對，分為 consistent / divergent；同頁存在多大題重號（section_id 不同）時直接標 consistent，跳過 Vision 仲裁（2026-05-04 修正） |
 | `_merge_bboxes(bboxes)` | 多個 bbox 取聯集矩形 |
 | `_crop_question_region(page, entity)` | stem+options+continuations+equations bbox 聯集，3x 截圖 |
 | `_call_vision_question(img_b64, question_no)` | 單題截圖送 Vision，回傳 `{stem, options}` |
@@ -679,6 +691,8 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 - 否則：stem 文字相似度（`difflib.SequenceMatcher`，忽略 LaTeX token）< 0.8，或 options 數量不符
 
 **評鑑 API：** 批次純文字（非 Vision），每批 ≤5 題，候選版本 ocr_original / ocr_corrected / vision_page / vision_question
+
+**最終排序：** `(section_id, question_no)` 升冪（2026-05-04 修正，原為 `(page, question_no)`，多大題重號時順序不穩定）
 
 **輸出 entity 新增欄位：**
 
@@ -715,12 +729,123 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 - Vision 模型同 `ai_config.yaml` 指定（`claude-sonnet-4-6` 支援 vision）
 - **SYSTEM_PROMPT（2026-04-25 更新）**：新增聯立方程式格式說明，引導 Vision 輸出標準 `\begin{cases}` 格式（每個方程式以 `\\` 分隔），避免輸出 `\left\{...\right.` 格式 B
 
-**已知系統性問題（待二次驗證解決）：**
+**已知系統性問題：**
 
-| 問題 | 根因 | 計畫解法 |
-|------|------|---------|
-| 孤立字元辨識失敗（`∠` 未修正為 `乙`） | 單 block 截圖無選項上下文 | `--second-verify`：整題圖像重驗（待實作） |
+| 問題 | 根因 | 解法 |
+|------|------|-----|
+| 孤立字元辨識失敗（`∠` 未修正為 `乙`） | 單 block 截圖無選項上下文 | ✅ `--second-verify` 整題截圖（2026-05-05 實作）；`tests/scan_ocr_chars.py` 可掃描現有 JSON |
 | 過度修正語意（空白間距 → 推斷負號） | prompt 未限制視覺可確認範圍 | 整題圖像 + 選項並排後可自我校正 |
+
+---
+
+### `src/second_verifier.py` — 整題截圖 Vision 二次驗證（Phase 4.5，2026-05-05）
+
+**類別：** `SecondVerifier(config_path, pdf_path, confidence_update=0.88, confidence_flag=0.60)`
+
+**觸發條件（`_select_targets`，任一成立）：**
+
+| 條件 | 說明 |
+|------|------|
+| `entity["has_review"] == True` | OCR block 被 ContentVerifier 標記或 arbiter 低信心 |
+| `arbiter.confidence < 0.60` | Vision 仲裁信心度偏低 |
+| `options == [] AND "(A)" in stem_text` | 選項被塞入題幹，未正確拆分 |
+
+| 方法 | 說明 |
+|------|------|
+| `verify(entities)` | 主入口；in-place 修改後回傳 entities |
+| `_select_targets(entities)` | 回傳需驗證的 entity 索引清單 |
+| `_crop(page, entity)` | stem + options + continuations + equations bbox 聯集，3x 截圖，回傳 base64 PNG；頁碼越界時回傳 None |
+| `_call_vision(img_b64, entity)` | 圖片 + OCR 文字 JSON 送 Vision，回傳修正結果 dict 或 None |
+| `_apply(entity, result)` | 依信心度區間更新 entity |
+
+**信心度三區間行為：**
+
+| 區間 | 行為 |
+|------|------|
+| `≥ 0.88`（`conf_update`） | 更新 `stem_text` / `options`（呼叫 `_rebuild_option_blocks`） |
+| `0.60 ~ 0.88` | 僅寫入 `second_verify` 欄位，不更新題幹 |
+| `< 0.60`（`conf_flag`） | 確保 `has_review=True`，不更新題幹 |
+
+**entity 新增欄位：**
+
+```python
+"second_verify": {
+    "stem":       "Vision 修正後題幹",
+    "options":    ["(A) ...", "(B) ...", "(C) ...", "(D) ..."],
+    "confidence": 0.94,
+    "changes":    "修正了 ∠ → 乙"  # 或 null
+}
+```
+
+**`_rebuild_option_blocks(orig, new_texts)`：**
+- 保留原 block 的 bbox 等元資料，只更新 `content`
+- 移除舊 `corrected_content`（以 Vision 結果為準）
+- 原 options 數量不足時，建立 `source="second_verify"` 的新 block
+- 空字串文字跳過
+
+**安全設計：**
+- 頁碼超出 PDF 範圍時 `verify()` 跳過並列印訊息，不 crash（2026-05-05 修正）
+- Vision 失敗或回傳非 JSON 時，`_call_vision` 回傳 None，`verify()` 跳過該題
+- `EntityReviewExporter` / `db_importer.py` 完全向下相容（新欄位不影響既有讀取）
+
+**典型呼叫：**
+
+```bash
+# 搭配完整管線
+python src/main.py --input sample.pdf --classify --correct --group --vision-rebuild --second-verify
+
+# 對已有 entities 補跑（不重跑 OCR）
+python src/main.py --json extracted_data.json --input sample.pdf --second-verify
+```
+
+---
+
+### `src/answer_verifier.py` — 選擇題答案鍵語意完整度驗證（Phase 8，2026-05-09）
+
+**用途：** 對入庫後已標記 `correct_answer` 的選擇題，從「題目邏輯」角度驗證選項文字是否完整（OCR 截斷、分數斷裂等），並將 AI 修正建議寫入 `options.corrected_text`。
+
+**CLI 用法：**
+
+```bash
+python src/answer_verifier.py --db data/database/exam.db          # 標準執行
+python src/answer_verifier.py --db data/database/exam.db --dry-run  # 只跑 Layer 1，零 API
+python src/answer_verifier.py --db data/database/exam.db --full     # 跳過啟發式，每題送 AI
+python src/answer_verifier.py --db data/database/exam.db --source-id 3
+python src/answer_verifier.py --db data/database/exam.db --re-verify
+```
+
+**三層驗證流程：**
+
+| 層 | 觸發 | API | 輸出 |
+|----|------|-----|------|
+| Layer 1：規則檢查 | 全題 | 0 | status=3（標籤重複/缺失/空白） |
+| Layer 2A：啟發式篩選 | 通過 L1 | 0 | status=1（無嫌疑模式） |
+| Layer 2B：AI 批次驗證 | 觸發嫌疑 | ≤5題/批 | status=1/2，corrected_text |
+
+**嫌疑模式（Layer 2A，任一觸發）：**
+- 孤立數字（如 `"3"`）
+- 兩數字間空格（`"4 3"`，分數 OCR 斷裂）
+- 以運算符開頭
+- 文字過短（≤3 字元）
+- 純數字/符號組合
+
+**DB Schema 新增（Phase 8）：**
+
+| 欄位 | 資料表 | 說明 |
+|------|--------|------|
+| `correct_answer` | `questions` | 'A'/'B'/'C'/'D'，review_tool 標記 |
+| `answer_verify_status` | `questions` | 0=未驗證 / 1=通過 / 2=AI疑慮 / 3=規則錯誤 |
+| `answer_verify_note` | `questions` | AI 回傳 JSON 描述（verdict / confidence / issues）|
+| `corrected_text` | `options` | AI 推測完整文字，NULL 表示無建議 |
+
+**信心度決策：**
+- `confidence ≥ 0.80`：`review_tool` UI 預設「採用 AI 建議」
+- 低於 0.80：UI 預設「保留原文」（人工主動才採用）
+- 只要 AI 有 `suggested_corrections`，`corrected_text` 一律寫入（無信心度閾值）
+
+**輸出：** `data/output/answer_verify_report.json`（含每題 verdict / confidence / issues）
+
+**Migration 冪等性：** `db_manager_gui.py` 的 `_ensure_schema()` 自動加入四個 ALTER TABLE，可對舊 DB 重複執行。
 
 ---
 
@@ -743,8 +868,8 @@ sample1 測試結果：15 個 block 有問題，包含 LaTeX 缺 +/- 符號、`(
 | 資料表 | 說明 | 關鍵欄位 |
 |--------|------|---------|
 | `exam_sources` | 每份考卷一筆（PDF + 場次） | `source_version`、`run_dir`、`is_test`、`note` |
-| `questions` | 每道題目 | `UNIQUE(source_id, section_id, question_no)`；`question_type`（choice / fill_in / calculation） |
-| `options` | 選擇題選項 | `label`（A/B/C/D）、`option_text` |
+| `questions` | 每道題目 | `UNIQUE(source_id, section_id, question_no)`；`question_type`（choice / fill_in / calculation）；Phase 8 新增：`correct_answer`、`answer_verify_status`、`answer_verify_note` |
+| `options` | 選擇題選項 | `label`（A/B/C/D）、`option_text`；Phase 8 新增：`corrected_text`（AI 修正建議） |
 | `assets` | 圖片與公式 | `asset_type`（figure / equation）、`file_path`（路徑或 LaTeX） |
 
 **`questions` 資料表 HITL 工作流欄位（Phase 5.4 新增）：**
@@ -1268,6 +1393,63 @@ Stage 2 僅在 Stage 1 成功（exit=0）且 `question_entities.json` 存在時�
 
 ---
 
+### `src/db_manager_gui.py` — 資料庫批次管理介面（Phase 7，2026-05-05）
+
+**零額外依賴**（僅使用 Python 內建 `tkinter`）。
+
+**啟動方式：**
+
+```bash
+python src/db_manager_gui.py
+# 或透過桌面捷徑 ExamParser - Manager
+```
+
+**視窗版面：**
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  ExamParser — 資料庫管理員                                        │
+├──────────────────────────────────────────────────────────────────┤
+│ 資料庫路徑  [data/database/exam_test.db____________] [瀏覽][載入] │
+├──────────────────────────────────────────────────────────────────┤
+│ 📁 未分組                                                         │
+│   sample1(NA114).pdf   NA114  20260417_01  22  18  2026-04-17    │
+│   sample2(HA114).pdf   HA114  20260418_01  10   8  2026-04-18    │
+│ 📁 112年會考                                                      │
+│   112S_Math.pdf        CAP    20260501_01  25  25  2026-05-01    │
+├──────────────────────────────────────────────────────────────────┤
+│ [整批刪除]  [設定群組]  [清除群組]   共 3 個批次，57 道頂層題目    │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**Treeview 結構：**
+- 群組節點：`iid = "group::{group_name}"`，字型加粗，資料夾 emoji
+- 來源節點：`iid = "src::{source_id}"`，`ttk.Treeview` 子節點，顯示版本 / 場次 / 題數 / 已審核數 / 匯入時間
+
+**Schema Migration（`_ensure_schema`）：**
+`exam_sources` 表加入 `group_name TEXT`，首次開啟舊資料庫時自動執行 `ALTER TABLE ADD COLUMN`（冪等）。
+
+**主要操作：**
+
+| 按鈕 | 說明 |
+|------|------|
+| 整批刪除 | 確認後對選取的 source_id 執行 `DELETE FROM exam_sources`，CASCADE 連帶刪除 questions / options / assets |
+| 設定群組 | `simpledialog.askstring` 輸入群組名；留空 → 清除群組（等同「清除群組」按鈕） |
+| 清除群組 | 將選取批次的 `group_name` 設為 `NULL`，移回「未分組」 |
+
+**`DbManagerApp` 主要方法：**
+
+| 方法 | 說明 |
+|------|------|
+| `_ensure_schema(conn)` | Schema migration（module-level 函式） |
+| `_load_data()` | `GROUP BY source_id` 查詢，重建 Treeview（群組 → 來源） |
+| `_get_selected_source_ids()` | 過濾選取項，只取 `src::` 前綴的節點 |
+| `_on_delete()` | 統計題目數後二次確認，CASCADE DELETE |
+| `_on_set_group()` | askstring → UPDATE group_name |
+| `_on_clear_group()` | UPDATE group_name = NULL |
+
+---
+
 ## 三、使用的 Python 模組
 
 ### Marker（venv_marker / Python 3.11.9）
@@ -1307,9 +1489,31 @@ rendered = converter(pdf_path)
 | CAP 版型：OCR 將題幹 + 選項塞入同一 block，或選項 block `role=None` | ✅ `rule_fallback: true`（2026-04-28）解決 23/25 道選擇題；Q1 LaTeX 選項保留人工審核，Q4 純圖示選項無法提取 |
 | CAP 版型：題組引言 SectionHeader 因版本措辭差異（「敘述後」vs「選文後」）未被 decoration_patterns 匹配，誤切 section 導致 section_gate 過濾後續題目（114P Q24/Q25） | ✅ `CAP.yaml` 改為 `"請閱讀下列"`（更通用前綴）；`apply_roles()` 修正為對 SectionHeader 的 decoration 判斷永遠優先執行（2026-04-29） |
 | CAP 版型（114P_Math）Q3 缺第 (D) 選項 | ⚠️ Marker OCR miss，p2 原始 block 就只有 (A)(B)(C)；`review_priority=1.0` 於審核工具置頂 | 人工審核補齊 |
-| 孤立字元辨識失敗（`∠`→`乙`）| ⚠️ `--vision-rebuild` 單題截圖可部分改善 | `--second-verify` 待規劃 |
+| 孤立字元辨識失敗（`∠`→`乙`）| ⚠️ `--vision-rebuild` 單題截圖可部分改善；`tests/scan_ocr_chars.py` 可掃描現有 JSON 找出疑似誤讀（2026-05-04 新增） | ✅ `--second-verify` 整題截圖重驗（2026-05-05 實作，信心度 0.88 門檻自動更新） |
 | 裝飾文字（年班號）仍輸出 | ⚠️ `role="decoration"` 已標注 | Phase 5 過濾 |
 | 多 section 同頁同題號（如填充 Q1 + 計算 Q1）section 標記偶有誤歸 | ⚠️ sort_blocks 空間排序架構限制；精熟題 Q1–Q5 可能歸入計算題 section | 需語意分欄方能根治 |
-| ResultArbiter cross_compare 以 (page, question_no) 為 key | ⚠️ 同頁同號但不同 section 的題目會互相干擾排序 | 待更新為 (section_id, question_no) |
+| ResultArbiter cross_compare 以 (page, question_no) 為 key | ✅ 2026-05-04 修正：同頁多大題重號時直接跳過 Vision 仲裁；最終排序改為 (section_id, question_no) | — |
 | `--layout-config` 版型必須與樣本版型匹配 | ⚠️ NA114.yaml 的 y_max=45 若套用至 HA114/M 版，會誤刪 y<45 的合法 section block | 每個版型必須使用對應 YAML，不可混用 |
 | CAP 版型在執行 `--classify` 後再 `--group`：AI 將 `(1)/(2)` 子題標為 `continuation`，導致子題合入父題 stem_text | ⚠️ AI 分類對子題格式理解不足，`rule_fallback` 無法補救（AI 角色優先） | 建議 CAP 版型直接用 `--group`（不加 `--classify`），`rule_fallback` 即可完整處理所有選項與子題 |
+
+---
+
+## 五、測試與驗收工具（Phase 8，2026-05-03）
+
+| 腳本 | 執行方式 | 說明 |
+|------|---------|------|
+| `tests/smoke_test.py` | `python tests/smoke_test.py --format na114\|ha114\|cap` 或 `--all` | E2E 煙霧測試：管線輸出 + 7 項品質驗收（blocks、entities、題數、(section_id,q_no) 唯一性、stem_text 覆蓋率、OCR 字元替換、LaTeX 選用） |
+| `tests/scan_ocr_chars.py` | `python tests/scan_ocr_chars.py [dir_or_json]` | 掃描 extracted_data.json 的已知 OCR 字元替換（`∠→乙` 等），報告疑似位置與修正建議；退出碼 1 表示有發現 |
+| `tests/test_second_verifier_unit.py` | `python tests/test_second_verifier_unit.py` | `SecondVerifier` 單元測試（22 tests，mock Vision API，0 token）；涵蓋觸發條件 T1–T4、信心度三區間 T5–T7、選項重建 T8–T9、API 失敗 T10、頁碼越界 T11 |
+
+**smoke_test 驗收項目（run_scenario）：**
+
+| # | 檢查 | 通過條件 |
+|---|------|---------|
+| 1 | extracted_data.json 可解析 | blocks > 0 |
+| 2 | question_entities.json 可解析 | entities > 0 |
+| 3 | 題數達標 | ≥ `min_q`（na114:15、ha114:5、cap:20） |
+| 4 | 複合鍵不重複 | `(section_id, question_no)` 全局唯一 |
+| 5 | stem_text 覆蓋率 | ≥ 80% |
+| 6 | OCR 字元替換 | 無 `∠→乙` 等已知替換模式 |
+| 7 | LaTeX（選用）| 至少 1 題含 `$`（僅 `need_latex=True` 場景） |

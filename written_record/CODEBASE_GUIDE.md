@@ -1380,7 +1380,7 @@ Stage 2 僅在 Stage 1 成功（exit=0）且 `question_entities.json` 存在時�
 | 方法 | 說明 |
 |------|------|
 | `_build_paths(parent)` | PDF / 版型 / 場次 / DB 四列路徑輸入 + 瀏覽按鈕 |
-| `_build_flags(parent)` | 6 個管線旗標 Checkbutton + 跳過 OCR 開關 |
+| `_build_flags(parent)` | 7 個管線旗標 Checkbutton（含 --second-verify）+ 跳過 OCR 開關 |
 | `_build_import_settings(parent)` | 版型代號、備註、測試資料旗標 |
 | `_build_log(parent)` | 深色 ScrolledText + 5 個色彩 tag |
 | `_on_pdf_changed(*_)` | PDF 路徑變動時自動填版型代號 + YAML 路徑 |

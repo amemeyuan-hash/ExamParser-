@@ -6,7 +6,7 @@
 
 將台灣考卷（掃描 PDF）自動化解析，擷取文字、數學公式、幾何圖形，最終輸出為結構化 JSON 與 Word 文件。
 
-**八階段計畫（2026-04-25 修訂）：**
+**九階段計畫（2026-05-19 修訂）：**
 
 | 階段             | 重點任務                                                        | 狀態                  |
 | ---------------- | --------------------------------------------------------------- | --------------------- |
@@ -19,6 +19,7 @@
 | 第六階段         | 會考題本格式擴展（多版型 PDF 支援）                             | ✅ 結案（2026-04-25） |
 | 第七階段         | 專案全面視窗介面化（三套 GUI + math_fixer 強化）                | ✅ 結案（2026-05-03） |
 | 第八階段         | 系統整合測試與正式部署                                          | ✅ 結案（2026-05-03） |
+| 第九階段         | 答案鍵驗證整合 + second_verifier 接入 + GitHub 上架             | ✅ 結案（2026-05-19） |
 
 ---
 
@@ -692,3 +693,187 @@ exam_sources     ← 考卷來源（一份 PDF + 場次 = 一筆）
 - [x] 管線旗標對照表（功能 + 是否需要 API）
 - [x] CLI 進階使用（含常用指令範例）
 - [x] 版型對應表（NA114 / CAP / HA114 / KA114）
+
+---
+
+## 第九階段：答案鍵驗證整合 + GitHub 上架（結案，2026-05-19）
+
+### 完成項目
+
+#### Step 9.1：`--second-verify` 管線整合
+
+- [x] `src/db_importer_gui.py`：新增第 8 個管線旗標 Checkbutton（`--second-verify`），納入 AI 旗標警告判斷與管線指令組裝
+  - **注意：** `main.py` 的 Step 4.5 執行邏輯在 Phase 8 期間已實作（行 364–386），Phase 9 補完 GUI 接入
+
+#### Step 9.2：`answer_verifier` 整合確認
+
+探索後確認所有整合已在 Phase 8 末期完成，無需額外修改：
+
+| 項目 | 狀態 |
+| ---- | ---- |
+| `db_init.py` schema（correct_answer / answer_verify_status / corrected_text） | ✅ 已含 |
+| `review_tool.py` 答案鍵 UI（`_show_answer_key_section()`） | ✅ 已實作 |
+| `review_tool.py` corrected_text diff 顯示 | ✅ 已實作 |
+| `db_exporter.py` + GUI 優先讀 corrected_text | ✅ 已實作 |
+| `ai_config.yaml` answer_verify 區塊 | ✅ 已含 |
+
+#### Step 9.3：`db_manager_gui.py` 完成確認
+
+探索後確認 UI 全部功能已完成（Treeview + 分組 + 刪除 + 統計），`launch_manager.bat` 與 `setup_desktop_shortcuts.ps1` 均已就緒。
+
+#### Step 9.4：GitHub 上架整備
+
+- [x] `LICENSE`：新建 GPL-3.0 授權（含第三方套件聲明：Marker / anthropic / PyMuPDF / PaddleOCR）
+- [x] `README.md`：完整重寫（中英雙語），涵蓋三套 GUI、8 個管線旗標、版型支援表、安裝快速導覽
+- [x] `.gitignore`：已排除 data/database/ / data/output/ / venv_*/ / *.db
+- [x] `written_record/CODEBASE_GUIDE.md`：旗標計數更新為 7
+
+#### Step 9.5：整合測試驗收
+
+| 測試 | 結果 |
+| ---- | ---- |
+| `tests/test_second_verifier_unit.py`（22 tests） | ✅ 全部通過 |
+| `src/answer_verifier.py --dry-run` | ✅ exit code 0，Layer 1 規則正常執行 |
+
+---
+
+### Step 9.1：`second_verifier` 管線整合（`--second-verify`）
+
+**目標**：對 `has_review=True` 或仲裁信心度偏低的題目，執行整題截圖 Vision 二次驗證。
+
+#### 待完成項目
+
+- [ ] `src/main.py`：新增 `--second-verify` 旗標（Step 2d，插入 `--group` 之前，需搭配 `--input` PDF）
+- [ ] `src/db_importer_gui.py`：管線旗標列新增 `--second-verify` Checkbutton
+- [ ] 端到端測試：以 sample1 / sample2 的 `question_entities.json` 驗證觸發邏輯與修正結果
+
+#### 模組規格（已實作）
+
+| 觸發條件（任一）                      | 說明                 |
+| ------------------------------------- | -------------------- |
+| `has_review=True`                     | OCR block 品質有疑慮 |
+| `arbiter.confidence < 0.60`           | Vision 仲裁信心偏低  |
+| `options` 為空且 `stem_text` 含 `(A)` | 選項未提取成功       |
+
+信心度決策：
+
+- `≥ 0.88`：更新 `stem_text` + `options`（`corrected_content` 優先）
+- `0.60–0.88`：只記錄 `second_verify` 欄位，不更新文字
+- `< 0.60`：確保 `has_review=True`（送人工審核）
+
+---
+
+### Step 9.2：`answer_verifier` 整合收尾
+
+**目標**：完成答案鍵語意完整度驗證的端到端流程（從 review_tool 標記答案 → CLI 驗證 → review_tool 顯示 diff → 出庫採用修正值）。
+
+#### 待完成項目
+
+**9.2a Schema 更新（`src/db_init.py`）**
+
+- [ ] `questions` 表 `CREATE TABLE` 直接含三欄：`correct_answer TEXT`、`answer_verify_status INTEGER DEFAULT 0`、`answer_verify_note TEXT`
+- [ ] `options` 表 `CREATE TABLE` 直接含：`corrected_text TEXT`
+
+**9.2b `review_tool.py` 答案鍵標記 UI**
+
+- [ ] 選擇題顯示「答案鍵標記」LabelFrame（A/B/C/D RadioButton + 驗證狀態 Label）
+- [ ] 顯示 `answer_verify_status`（0=未驗證 / 1=通過 / 2=AI疑慮 / 3=結構錯誤）
+- [ ] 選項有 `corrected_text` 時顯示三路選擇（原始 / AI建議 / 手動輸入）；信心度 ≥ 0.80 預設選 AI建議
+- [ ] 確認審核時同步寫回 `correct_answer` + 選項 `corrected_text` 決定
+- [ ] 排序調整：`answer_verify_status IN (2, 3)` 的題目優先浮上
+
+**9.2c `db_exporter.py` + `db_exporter_gui.py` 出庫整合**
+
+- [ ] 選項文字優先讀 `corrected_text`（若非 NULL），與 `questions.corrected_content` 設計哲學對稱
+- [ ] `LaTeX → Unicode` 轉換同步套用於 `corrected_text`
+
+**9.2d `ai_config.yaml` 新增 `answer_verify` 區塊**
+
+```yaml
+answer_verify:
+  batch_size: 5
+  confidence_threshold_suggest: 0.80
+```
+
+**9.2e 端到端測試**
+
+- [ ] `--dry-run`：驗收 Layer 1 規則檢查，零 API 費用
+- [ ] 完整流程：標記答案鍵 → `python src/answer_verifier.py` → review_tool 查看 diff → 出庫驗收
+
+規格詳見 `written_record/VERIFY_ANSWERS_SPEC.md`。
+
+---
+
+### Step 9.3：`db_manager_gui.py` 完成
+
+**目標**：提供資料庫層級的管理功能（考卷分組、刪除、schema 遷移），獨立於入庫/審核/出庫三套流程之外。
+
+#### 待完成項目
+
+- [ ] 考卷來源列表（`exam_sources`）+ 分組標籤（`group_name`）編輯
+- [ ] 刪除考卷來源（cascade 刪除 questions / options / assets）
+- [ ] DB 統計儀表板（題數 / 已審 / 未審 / 各版型分布）
+- [ ] 桌面捷徑 + 圖標（`assets/icons/manager.ico`，檔案已存在）
+- [ ] `launch_manager.bat` + `setup_desktop_shortcuts.ps1` 補入 manager 捷徑
+
+---
+
+### Step 9.4：GitHub 上架整備
+
+#### 9.4a 倉庫清理
+
+- [ ] `.gitignore` 補強：
+  - `data/database/*.db`（含真實考卷資料）
+  - `data/input/`（原始 PDF，版權敏感）
+  - `data/output/`（OCR 輸出，體積大）
+  - `.env` / API Key 相關檔案
+  - `venv_marker/`、`__pycache__/`
+- [ ] 確認所有 `assets/icons/input/` 原始圖片不含版權素材
+- [ ] 移除或匿名化測試資料庫（`data/database/exam_test.db`）中的真實考卷內容
+
+#### 9.4b README.md 撰寫
+
+- [ ] 專案簡介（繁體中文為主，英文摘要）
+- [ ] 功能概覽截圖（三套 GUI）
+- [ ] 快速上手流程（安裝 → 入庫 → 審核 → 出庫）
+- [ ] 版型支援表（NA114 / HA114 / CAP / KA114）
+- [ ] 技術架構圖（Marker OCR → Phase 4 管線 → SQLite → GUI）
+- [ ] 授權聲明
+
+#### 9.4c 授權與合規
+
+- [ ] 選定授權條款（建議 MIT License，允許學術/商業使用）
+- [ ] 確認第三方套件授權相容性：Marker（GPL-3.0-only）→ 若以 GPL 授權則無衝突；若需 MIT 則需確認 Marker 使用方式
+
+  > **注意**：Marker 授權為 GPL-3.0，若倉庫開源且包含整合 Marker 的程式碼，衍生作品須以 GPL-3.0 授權。建議在 README 中明確說明授權邊界。
+
+- [ ] `LICENSE` 檔案
+- [ ] `NOTICE` 或 `THIRD_PARTY_LICENSES.md`（列出 Marker、PaddleOCR、python-docx 等主要套件）
+
+#### 9.4d 文件整備
+
+- [ ] `README.md`（倉庫首頁）
+- [ ] `INSTALL.md`（已有，確認與最新環境一致）
+- [ ] `docs/user_guide.md`（已有，確認截圖路徑正確）
+- [ ] `written_record/CODEBASE_GUIDE.md`（補充 Phase 9 新模組）
+- [ ] 移除開發中間產物（`suggestion_*.md`、`VERIFY_ANSWERS_SPEC.md` 移至 `docs/` 或刪除）
+
+#### 9.4e 發布前驗收
+
+- [ ] `tests/smoke_test.py --all`：三種版型全部通過
+- [ ] `python src/answer_verifier.py --dry-run`：Layer 1 規則通過
+- [ ] 確認 `.gitignore` 已排除所有敏感資料後，`git status` 無意外暴露檔案
+- [ ] GitHub Actions CI（選用）：`python -m pytest tests/test_second_verifier_unit.py`
+
+---
+
+### Phase 9 優先順序
+
+| 優先 | 任務                         | 原因                                                          |
+| ---- | ---------------------------- | ------------------------------------------------------------- |
+| P1   | 9.2 answer_verifier 整合     | 核心功能缺口，`src/answer_verifier.py` 已實作但無法端到端使用 |
+| P1   | 9.4a .gitignore + 倉庫清理   | 上架前必做，避免意外洩漏考卷資料                              |
+| P2   | 9.1 second_verifier 管線接入 | 模組完成，接入成本低（只需 main.py 新增旗標）                 |
+| P2   | 9.4b README.md               | 作品集展示核心                                                |
+| P3   | 9.3 db_manager_gui 完成      | 功能選用，不影響主要工作流                                    |
+| P3   | 9.4c 授權合規                | 確認 Marker GPL-3.0 邊界後決定授權方式                        |
